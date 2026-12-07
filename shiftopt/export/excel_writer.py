@@ -39,7 +39,8 @@ RUN_SUMMARY_KEYS = ["SchemaVersion", "RunID", "InputFile", "WeekStart", "RunType
                     "StabilityOptimalityProven", "PreferenceOptimalityProven", "TerminationReason",
                     "ValidationPassed"]
 
-DATE_FMT, TIME_FMT, PCT_FMT = "yyyy-mm-dd", "hh:mm", "0%"
+# Display formats of the course sample Output_Small_10.xlsx (SCRUM-132); values do not depend on them.
+DATE_FMT, TIME_FMT, PCT_FMT, MONEY_FMT = "yyyy-mm-dd", "hh:mm", "0.0%", "#,##0.00"
 
 
 def _t(minutes: int | None) -> dt.time | None:
@@ -101,7 +102,7 @@ def write_workbook(path: str | Path, data: InputData, schedule: Schedule | None,
         v = ws.cell(ws.max_row, 2)
         if isinstance(v.value, dt.date):
             v.number_format = DATE_FMT
-        elif key == "MinPreferenceRate" and v.value is not None:
+        elif key == "MinPreferenceRate":
             v.number_format = PCT_FMT
     ws.column_dimensions["A"].width = 28
     ws.column_dimensions["B"].width = 24
@@ -125,9 +126,9 @@ def write_workbook(path: str | Path, data: InputData, schedule: Schedule | None,
             emp.append([e.employee_id, e.shift_count, _n(e.paid_hours), _n(e.total_cost), _t(e.preferred_start),
                         e.preferred_count, e.preference_rate, bool(e.min_shifts_exempt)])
 
-    _formats(sched, {1: DATE_FMT, **{c: TIME_FMT for c in range(4, 10)}})
+    _formats(sched, {1: DATE_FMT, **{c: TIME_FMT for c in range(4, 10)}, 11: MONEY_FMT})
     _formats(cov, {1: DATE_FMT, 2: TIME_FMT, 3: TIME_FMT})
-    _formats(emp, {5: TIME_FMT, 7: PCT_FMT})
+    _formats(emp, {4: MONEY_FMT, 5: TIME_FMT, 7: PCT_FMT})
     for w in (sched, cov, emp):
         _widths(w)
 

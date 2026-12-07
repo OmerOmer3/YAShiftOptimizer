@@ -81,6 +81,21 @@ def test_display_formats(exported):
     assert rs["WeekStart"].number_format == "yyyy-mm-dd"
 
 
+def test_number_formats_match_the_sample(exported, small_output):
+    """SCRUM-132: every column of the data sheets, and every RunSummary value, has the
+    number format of the course sample (money #,##0.00, rates 0.0%, dates, times)."""
+    ours, theirs = openpyxl.load_workbook(exported), openpyxl.load_workbook(small_output)
+    for name in ("Schedule", "Coverage", "EmployeeSummary"):
+        header = [c.value for c in theirs[name][1]]
+        for col, title in enumerate(header, start=1):
+            want = {r[col - 1].number_format for r in theirs[name].iter_rows(min_row=2)}
+            got = {r[col - 1].number_format for r in ours[name].iter_rows(min_row=2)}
+            assert got == want, (name, title, got, want)
+    want = {r[0].value: r[1].number_format for r in theirs["RunSummary"].iter_rows(min_row=2)}
+    got = {r[0].value: r[1].number_format for r in ours["RunSummary"].iter_rows(min_row=2)}
+    assert got == want
+
+
 def test_two_coverage_rows_per_demand_row(exported, small_input):
     data = read_input(small_input).data
     cov = _rows(exported, "Coverage")[1:]
