@@ -110,6 +110,29 @@ pytest -q
 
 CI runs the same command on every push (`.github/workflows/ci.yml`).
 
+### Acceptance cases (spec section 10)
+
+Each key acceptance case of spec section 10 and the tests that cover it (`file::test`):
+
+| Spec case | Tests |
+| --- | --- |
+| Shift and break boundaries | `test_acceptance.py::test_shift_covers_its_last_half_hour_but_not_its_end`, `test_domain.py::test_half_open_interval_excludes_end`, `test_validator_rules.py::test_break_too_early`, `::test_break_too_late`, `::test_breaks_too_close`, `::test_wrong_break_count`, `::test_shift_not_matching_template`, `test_greedy.py::test_break_options_follow_the_break_rules` |
+| Breaks reduce coverage | `test_validator_rules.py::test_break_reduces_coverage`, `test_domain.py::test_break_removes_only_its_own_slot`, `test_engine.py::test_breaks_are_placed_where_they_cost_no_coverage`, `::test_two_employees_stagger_breaks` |
+| Unavailable days | `test_validator_rules.py::test_work_on_unavailable_day`, `test_engine.py::test_unavailable_days_and_five_shift_cap`, `test_import_errors.py::test_unavailable_day_out_of_range` |
+| Four and five shifts | `test_acceptance.py::test_exactly_four_and_exactly_five_shifts_are_accepted`, `::test_three_and_six_shifts_are_rejected`, `::test_engine_gives_four_to_five_shifts_even_when_demand_wants_six`, `test_validator_rules.py::test_too_few_shifts`, `test_engine.py::test_minimum_is_not_lowered_automatically` |
+| The 40-hour count includes breaks | `test_acceptance.py::test_five_8h_shifts_count_as_40_paid_hours_including_breaks`, `::test_shift_reported_without_its_breaks_is_rejected`, `test_validator_rules.py::test_six_shifts_and_over_40_hours` |
+| A missing hour versus zero demand | `test_import_samples.py::test_missing_hour_is_forbidden_but_zero_demand_is_allowed`, `test_validator_rules.py::test_shift_in_missing_hour`, `test_import_errors.py::test_template_outside_active_hours` |
+| Duplicates in the input | `test_import_errors.py::test_duplicate_employee_id`, `::test_duplicate_shift_id`, `::test_duplicate_demand_key`, `::test_same_unavailable_day_twice` |
+| Locks and past shifts kept | `test_repair_replacement.py::test_started_and_locked_shifts_stay_exactly_as_they_are`, `test_repair_reoptimize.py::test_started_and_locked_shifts_are_fixed_and_the_past_gets_no_new_shift`, `test_locks.py::test_repair_draft_that_changes_a_locked_shift_is_refused`, `::test_started_and_completed_shifts_cannot_be_locked`, `test_absence.py::test_started_shift_cannot_be_reported` |
+| Absence exemption | `test_absence.py::test_exemption_is_only_for_the_absent_employee`, `test_engine.py::test_absence_exemption_allows_fewer_than_four_shifts`, `test_validator_rules.py::test_absence_exemption_allows_three_shifts` |
+| Approving a stale version | `test_stale_draft.py` (all tests), `test_compare.py::test_only_approval_changes_the_active_schedule_and_a_stale_repair_is_refused` |
+| A deliberately wrong result in the independent checker | `test_validator_mutations.py` (one wrong schedule per checker rule, plus a test that fails if a rule has no case), `test_validator_independence.py` |
+| No preferences; a preference that cannot be met | Groups of three only; does not apply to a pair (spec section 2) |
+
+With only 4, 6 and 8-hour templates (spec section 6) and at most five shifts, 40 paid hours
+can be reached but not exceeded by valid shifts. The 40-hour tests therefore check that breaks
+are counted (40, not 37.5) and that a schedule over 40 is rejected.
+
 ## Layout
 
 | Package | Responsibility | Status |
