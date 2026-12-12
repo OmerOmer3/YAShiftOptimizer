@@ -232,5 +232,44 @@ First measurement (12.12.2026, one thread, deterministic):
 | Input_Large_50 | 31 / 67,015 / 0.6 | shortage 24 proven |
 | Input_Infeasible | NO_SOLUTION_FOUND | INFEASIBLE with a reason |
 
+### 9.1 Local search on the greedy schedule
+
+`shiftopt/baseline/local_search.py` (`shiftopt greedy --local-search SECONDS --seed N`) starts
+from the greedy schedule and improves it, first by hill climbing (a move is kept only if it
+helps) and then by simulated annealing (a worse move is sometimes kept, less often as time
+runs out). Moves: another template on the same day, other break times, a shift moved to a free
+day, a shift given to another employee, a shift added or removed. Every move keeps all the
+rules of section 1, and the final schedule is checked again by the independent checker.
+
+Annealing needs a single number per schedule. A schedule is scored as shortage x M + cost,
+where M is larger than any possible weekly cost. One half-hour of shortage then outweighs any
+saving, so the score orders schedules exactly as "shortage, then cost" does (section 2). It is
+not a weighting that can buy shortage with savings. Like the greedy, it proves nothing: it
+reports FEASIBLE with both proof flags false, or NO_SOLUTION_FOUND, never INFEASIBLE. The seed
+and the time budget are written in its settings line. The time to the first valid schedule is
+the greedy's.
+
+| Input | Greedy + local search, seed 0 | Engine |
+| --- | --- | --- |
+| Input_Small_10, 5 s | 0 / 11,510 | 0 / 11,510, both proven, about 1.5 s |
+| Input_Large_50, 20 s | 24 / 58,295 | 24 / 58,315 after 30 s, cost not proven |
+
+### 9.2 Rejected: the baseline as a starting hint for CP-SAT (SCRUM-134)
+
+Idea: give the greedy (or greedy + local search) schedule to CP-SAT as a hint, to reach the
+first valid schedule sooner. Measured on 12.12.2026, 8 workers, seeds 0-2 (Small) and 0-1
+(Large):
+
+| Input | First valid, no hint | With greedy hint | With greedy + LS hint |
+| --- | --- | --- | --- |
+| Input_Small_10 (20 s) | 0.19-0.30 s | 0.20-0.25 s | 0.18-0.25 s (+5 s to build the hint) |
+| Input_Large_50 (30 s) | 1.24 / 1.52 s | 1.02 / 1.51 s (+0.6 s to build the hint) | 1.06 / 1.51 s (+5 s) |
+
+There was no measurable gain in time to the first valid schedule, and with the time to build
+the hint it is slower. On Large_50 the cost after 30 s was 0.6-1.3% lower with the greedy hint
+(58,315 to 57,985 and 58,675 to 57,930), but two seeds are not enough to rely on, and shortage
+was the same. The engine is left unchanged. The cost effect is a candidate for the experiment
+report, with more seeds.
+
 The full comparison, with the same time budget for every method, is the experiment report
 (SCRUM-46).

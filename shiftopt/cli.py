@@ -15,7 +15,8 @@ so the optimizer can be measured in isolation (spec section 9).
     shiftopt absences                        (reported absences and whether a repair was approved)
     shiftopt repair --time-budget 30         (propose a repair draft for the open absences)
     shiftopt compare SV-0002                 (what a draft changes, and shortage and cost before and after)
-    shiftopt greedy [--compare RUN-0001]     (greedy baseline on the active input, next to an engine run)
+    shiftopt greedy [--compare RUN-0001] [--local-search SECONDS --seed N]
+                                             (greedy baseline, optionally improved by local search, next to an engine run)
     shiftopt --now 2026-11-03T07:00 ...      (fixed current time for demos; default: the computer's clock)
 
 Exit codes: 0 success, 1 a schedule failed validation, no schedule was produced or an
@@ -28,7 +29,7 @@ import argparse
 import sys
 
 from shiftopt import clock
-from shiftopt.baseline import greedy_schedule
+from shiftopt.baseline import greedy_schedule, improve
 from shiftopt.db import Store
 from shiftopt.engine.solver import DEFAULT_SEED, DEFAULT_WORKERS
 from shiftopt.export import ExportError, export_run
@@ -141,7 +142,11 @@ def _cmd_greedy(a) -> int:
         same = [r for r in store.list_runs() if r.input_version == version and r.run_type == "INITIAL"]
         run = same[-1] if same else None
 
-    g = greedy_schedule(data)
+    if a.local_search is not None and a.local_search <= 0:
+        print("ERROR  --local-search needs a positive number of seconds.")
+        return 2
+    g = improve(data, a.local_search, seed=a.seed) if a.local_search else greedy_schedule(data)
+    label = "Greedy+LS" if a.local_search else "Greedy"
     rows = [
         ("ValidationPassed", _flag(g.validation_passed), _flag(run.validation_passed) if run else ""),
         ("SolutionStatus", g.status, run.status if run else ""),
@@ -155,7 +160,7 @@ def _cmd_greedy(a) -> int:
     ]
     engine = f"Engine {run.run_id}" if run else "Engine (no run yet)"
     print(f"Input {version}")
-    print(f"{'Metric':<26}{'Greedy':<20}{engine}")
+    print(f"{'Metric':<26}{label:<20}{engine}")
     for k, gv, ev in rows:
         print(f"{k:<26}{gv:<20}{ev}")
     print(f"{'Settings':<26}{g.run_settings}")
@@ -372,6 +377,9 @@ def main(argv=None) -> int:
     pg = sub.add_parser("greedy", help="run the greedy baseline on the active input and compare it with an engine run")
     pg.add_argument("--compare", help="engine run to compare with (default: the latest initial run on this input)")
     pg.add_argument("--input", help="import this workbook first (import time is not measured)")
+    pg.add_argument("--local-search", type=float, metavar="SECONDS",
+                    help="improve the greedy schedule by local search within this time budget")
+    pg.add_argument("--seed", type=int, default=0, help="random seed for the local search (default 0)")
     pg.set_defaults(fn=_cmd_greedy)
 
     pr = sub.add_parser("runs", help="list stored runs")

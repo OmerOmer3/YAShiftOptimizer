@@ -61,6 +61,7 @@ shiftopt log
 # Greedy baseline on the active input, next to the latest engine run on it (spec section 9).
 # Nothing is stored; the greedy proves nothing, so it reports FEASIBLE or NO_SOLUTION_FOUND only
 shiftopt greedy [--compare RUN-0001]
+shiftopt greedy --local-search 20 --seed 0   # greedy improved by local search within 20 s
 ```
 
 Rules that depend on the current time (a shift that has started cannot be locked, changed
