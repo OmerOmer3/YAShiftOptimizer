@@ -134,6 +134,19 @@ def _coverage_charts(cov) -> None:
         cov.add_chart(bars, f"{CHART_COLUMN}{1 + i * CHART_ROWS}")
 
 
+FORMULA_START = ("=", "+", "-", "@", "\t", "\r")
+
+
+def _no_formula_text(ws) -> None:
+    """Formula injection (SCRUM-137): text from the input such as an ID "=HYPERLINK(...)" would
+    become a live formula when the file is opened. Such text is written as a string, exactly as
+    it is; the export holds values only (spec section 7)."""
+    for row in ws.iter_rows():
+        for c in row:
+            if isinstance(c.value, str) and c.value.startswith(FORMULA_START):
+                c.data_type = "s"
+
+
 def _series_title(text: str):
     from openpyxl.chart.series import SeriesLabel
     return SeriesLabel(v=text)
@@ -192,6 +205,8 @@ def write_workbook(path: str | Path, data: InputData, schedule: Schedule | None,
 
     if schedule is not None:
         _coverage_charts(cov)
+    for w in wb.worksheets:
+        _no_formula_text(w)
 
     _formats(sched, {1: DATE_FMT, **{c: TIME_FMT for c in range(4, 10)}, 11: MONEY_FMT})
     _formats(cov, {1: DATE_FMT, 2: TIME_FMT, 3: TIME_FMT})
