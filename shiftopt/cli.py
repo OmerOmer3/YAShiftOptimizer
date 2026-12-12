@@ -15,6 +15,7 @@ so the optimizer can be measured in isolation (spec section 9).
     shiftopt absences                        (reported absences and whether a repair was approved)
     shiftopt repair --time-budget 30         (propose a repair draft for the open absences)
     shiftopt compare SV-0002                 (what a draft changes, and shortage and cost before and after)
+    shiftopt greedy [--compare RUN-0001]     (greedy baseline on the active input, next to an engine run)
     shiftopt --now 2026-11-03T07:00 ...      (fixed current time for demos; default: the computer's clock)
 
 Exit codes: 0 success, 1 a schedule failed validation, no schedule was produced or an
@@ -27,6 +28,7 @@ import argparse
 import sys
 
 from shiftopt import clock
+from shiftopt.baseline import greedy_schedule
 from shiftopt.db import Store
 from shiftopt.engine.solver import DEFAULT_SEED, DEFAULT_WORKERS
 from shiftopt.export import ExportError, export_run
@@ -110,6 +112,63 @@ def _cmd_solve(a) -> int:
     for v in outcome.violations:
         print(f"  {v}")
     return 0 if outcome.run.schedule_version else 1
+
+
+def _cmd_greedy(a) -> int:
+    """Greedy baseline next to an engine run on the same input (SCRUM-45, spec section 9).
+
+    Rows follow the evaluation order of spec section 9: validity, shortage, cost, time to the
+    first valid schedule, run time and proof status. Nothing is stored: the greedy adds no run
+    type (RunSummary allows INITIAL or REPAIR only, spec section 8)."""
+    store = Store(a.db)
+    if a.input:
+        out = import_workbook(store, a.input)
+        if out.status != "OK":
+            _print_import_errors(out.errors)
+            return 2
+    version = store.active_input_version()
+    data = store.load_input(version)
+    if data is None:
+        print("ERROR  no active input. Run 'shiftopt import FILE' first.")
+        return 2
+    run = None
+    if a.compare:
+        run = store.get_run(a.compare)
+        if run is None or run.input_version != version:
+            print(f"ERROR  {a.compare} is not a run on the active input {version}.")
+            return 2
+    else:
+        same = [r for r in store.list_runs() if r.input_version == version and r.run_type == "INITIAL"]
+        run = same[-1] if same else None
+
+    g = greedy_schedule(data)
+    rows = [
+        ("ValidationPassed", _flag(g.validation_passed), _flag(run.validation_passed) if run else ""),
+        ("SolutionStatus", g.status, run.status if run else ""),
+        ("TotalShortageSlots", _num(g.total_shortage_slots), _num(run.total_shortage_slots) if run else ""),
+        ("TotalCost", _num(g.total_cost, "{:,.2f}"), _num(run.total_cost, "{:,.2f}") if run else ""),
+        ("FirstFeasibleSeconds", _num(g.first_feasible_seconds, "{:.3f}"),
+         _num(run.first_feasible_seconds, "{:.3f}") if run else ""),
+        ("RunSeconds", _num(g.total_seconds, "{:.3f}"), _num(run.optimization_seconds, "{:.3f}") if run else ""),
+        ("CoverageOptimalityProven", _flag(g.coverage_proven), _flag(run.coverage_proven) if run else ""),
+        ("CostOptimalityProven", _flag(g.cost_proven), _flag(run.cost_proven) if run else ""),
+    ]
+    engine = f"Engine {run.run_id}" if run else "Engine (no run yet)"
+    print(f"Input {version}")
+    print(f"{'Metric':<26}{'Greedy':<20}{engine}")
+    for k, gv, ev in rows:
+        print(f"{k:<26}{gv:<20}{ev}")
+    print(f"{'Settings':<26}{g.run_settings}")
+    if run:
+        si = run.solver_info
+        print(f"{'':<26}engine: {si.get('solver')} {si.get('solver_version')}, workers={si.get('num_workers')}, "
+              f"seed={si.get('random_seed')}, budget {_num(run.time_budget_seconds)} s")
+    else:
+        print(f"{'':<26}run 'shiftopt solve --time-budget N' on this input to compare with the engine")
+    print(g.message)
+    for v in g.violations:
+        print(f"  {v}")
+    return 0 if g.status == "FEASIBLE" else 1
 
 
 def _cmd_runs(a) -> int:
@@ -309,6 +368,11 @@ def main(argv=None) -> int:
     ps.add_argument("--seed", type=int, default=DEFAULT_SEED, help=f"random seed (default {DEFAULT_SEED})")
     ps.add_argument("--input", help="import this workbook first (import time is not measured)")
     ps.set_defaults(fn=_cmd_solve)
+
+    pg = sub.add_parser("greedy", help="run the greedy baseline on the active input and compare it with an engine run")
+    pg.add_argument("--compare", help="engine run to compare with (default: the latest initial run on this input)")
+    pg.add_argument("--input", help="import this workbook first (import time is not measured)")
+    pg.set_defaults(fn=_cmd_greedy)
 
     pr = sub.add_parser("runs", help="list stored runs")
     pr.set_defaults(fn=_cmd_runs)

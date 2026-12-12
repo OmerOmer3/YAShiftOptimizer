@@ -57,6 +57,10 @@ shiftopt compare SV-0002
 
 # The record of approvals, locks, unlocks and reported absences, newest first
 shiftopt log
+
+# Greedy baseline on the active input, next to the latest engine run on it (spec section 9).
+# Nothing is stored; the greedy proves nothing, so it reports FEASIBLE or NO_SOLUTION_FOUND only
+shiftopt greedy [--compare RUN-0001]
 ```
 
 Rules that depend on the current time (a shift that has started cannot be locked, changed
@@ -114,10 +118,10 @@ CI runs the same command on every push (`.github/workflows/ci.yml`).
 | `shiftopt/db` | Input tables, runs, schedule versions, assignments with locks, absences, audit log | Sprints 1-4 |
 | `shiftopt/validator` | Independent hard-rule checker and metrics; never imports `engine` | Sprint 1 |
 | `shiftopt/engine` | CP-SAT model: shortage first, then cost, one time budget ([docs/model.md](docs/model.md)) | Sprint 2 |
-| `shiftopt/service` | Runs and drafts (later: approval, repair) | Sprint 2 (partial) |
+| `shiftopt/service` | Runs and drafts, approval, locks, absences, repair, comparison | Sprints 2-4 |
 | `shiftopt/mcp_server` | MCP server (SDK 2.x `MCPServer`): typed tools, structured errors, stdio | Sprint 3 |
 | `shiftopt/export` | Output workbook (RunSummary, Schedule, Coverage, EmployeeSummary, Instructions); metrics from the independent checker, values only | Sprint 3 |
-| `shiftopt/baseline` | Greedy baseline for comparison | Sprint 5 |
+| `shiftopt/baseline` | Greedy baseline for comparison, checked by the same independent checker ([docs/model.md](docs/model.md), section 9) | Sprint 5 |
 | `samples/` | Course sample files (input schema 1.0, sample output) | |
 | `docs/model.md` | Optimization model: variables, constraints, objective order, time budget | Sprint 2 |
 

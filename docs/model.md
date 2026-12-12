@@ -202,3 +202,35 @@ First measurement (Input_Small_10, absence on Wednesday, now Monday 07:00, 2 wor
 no single replacement exists (the employees free on any day are exactly those unavailable
 on it); the re-optimization found 3 changes and shortage 2, all three stages proven, in
 about 0.5 s.
+
+## 9. Greedy baseline (spec section 9, Jira SCRUM-45 and SCRUM-133)
+
+Spec section 9 asks for a simple greedy algorithm, compared with the engine on the same data
+and the same metrics. `shiftopt/baseline/greedy.py` builds one schedule without search:
+
+1. **Cover demand.** Take the half-hour with the largest remaining shortage. Among every
+   employee and template that can legally work it, take the shift that covers the most open
+   half-hours; on a tie the cheapest template, then the employee with the fewest shifts. The
+   shift's breaks go where they lose the least coverage. A half-hour no one can cover is skipped.
+2. **Reach the minimum.** Every employee below four shifts gets shifts on free available
+   days: the one that covers the most remaining shortage, then the cheapest.
+
+Every rule of section 1 is kept while building, and the result is checked by the same
+independent checker as the engine's; shortage and cost are taken from the checker. Coverage
+comes before cost, as in the spec's objective order. Picking the cheapest template first
+was rejected because it trades shortage for cost (SCRUM-133).
+
+What it may report: FEASIBLE with both proof flags false (a greedy proves nothing), or
+NO_SOLUTION_FOUND, never INFEASIBLE, because not finding a schedule does not show that none
+exists. It stores nothing and adds no run type (RunSummary allows INITIAL or REPAIR only).
+
+First measurement (12.12.2026, one thread, deterministic):
+
+| Input | Greedy: shortage / cost / seconds | Engine |
+| --- | --- | --- |
+| Input_Small_10 | 1 / 12,605 / 0.03 | 0 / 11,510, both proven |
+| Input_Large_50 | 31 / 67,015 / 0.6 | shortage 24 proven |
+| Input_Infeasible | NO_SOLUTION_FOUND | INFEASIBLE with a reason |
+
+The full comparison, with the same time budget for every method, is the experiment report
+(SCRUM-46).
