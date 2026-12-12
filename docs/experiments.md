@@ -14,7 +14,9 @@ shiftopt experiment --out results --cases small,infeasible --budget 5 --seeds 0 
 The command writes `results.csv` (one row per run) and `results.md` (hardware, every run, and a
 summary over seeds). The results below are in [experiments/results.csv](experiments/results.csv)
 [experiments/results.md](experiments/results.md) and the lower bounds in
-[experiments/bounds.csv](experiments/bounds.csv).
+[experiments/bounds.csv](experiments/bounds.csv), and the generated inputs in
+[experiments/generated.csv](experiments/generated.csv)
+(`shiftopt experiment --cases generated`).
 
 ## 2. Setup
 
@@ -131,6 +133,18 @@ shifts were fixed. No baseline method repairs, so there is nothing to compare it
    Small_10 and 24 on Large_50. On both course files the engine's and the local search's
    shortage equals the bound, so their coverage is proven even when CP-SAT did not prove it.
 
+9. **Generated inputs unlike the samples** (SCRUM-139; `generated.csv`). The evaluation file
+   is new (spec section 9), so the engine was also run on 20 valid files from
+   `shiftopt generate-input --seed 1..20`. They have 8-48 employees, 3-6 activity days,
+   different hours per day, missing hours and zero demand, and templates starting on whole and
+   half hours. Budget 20 s, seed 0:
+   * all 20 files imported as OK;
+   * the 15 files with four or more activity days ended **OPTIMAL**, in 1.4-7.8 s; the first
+     valid schedule came within 0.24 s; every schedule passed the independent checker, and its
+     shortage equals the flow lower bound;
+   * the 5 files with three activity days ended **INFEASIBLE** with a proof in under 0.25 s.
+     They are valid input, not INVALID_INPUT, exactly the case of spec section 6.
+
 ## 5. Limits
 
 * Measured on a 2-CPU cloud server, with the engine's 8 workers sharing 2 CPUs. On a computer with
@@ -139,6 +153,6 @@ shifts were fixed. No baseline method repairs, so there is nothing to compare it
   median is less certain than the others. The numbers differ a little from the first run of this
   report (same day, same server), which shows the noise of a shared 2-CPU server.
 * The evaluation file is unknown (up to 50 employees, spec section 9). Large_50 is the closest
-  sample.
+  sample, and finding 9 covers 20 generated files that differ from the samples.
 * An earlier idea, giving the baseline schedule to CP-SAT as a starting hint, is measured and
   rejected in docs/model.md section 9.2 (SCRUM-134).
