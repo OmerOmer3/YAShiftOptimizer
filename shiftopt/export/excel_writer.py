@@ -6,7 +6,9 @@ Rules taken from the spec and checked by tests/test_export.py:
   * every metric is computed here and written as a value, never as an Excel formula;
   * a metric that is not available is left empty, not zero;
   * when there is no schedule the result sheets keep their headers only, and RunSummary
-    still reports the status and the termination reason.
+    still reports the status and the termination reason;
+  * a chart per day on the Coverage sheet, next to the table (SCRUM-136): drawing objects that
+    point at the table's cells, so the data sheets, columns and values stay as the spec says.
 
 Coverage and EmployeeSummary come from the independent checker's metrics
 (shiftopt.validator.metrics), not from the optimizer, so the exported numbers are the
@@ -18,6 +20,7 @@ import datetime as dt
 from pathlib import Path
 
 import openpyxl
+from openpyxl.chart import BarChart, LineChart, Reference
 from openpyxl.styles import Font
 from openpyxl.utils import get_column_letter
 
@@ -75,6 +78,67 @@ def _widths(ws) -> None:
         ws.column_dimensions[get_column_letter(i)].width = max(10, len(str(col[0].value)) + 2)
 
 
+HEBREW_DAYS = {6: "ראשון", 0: "שני", 1: "שלישי", 2: "רביעי", 3: "חמישי", 4: "שישי", 5: "שבת"}  # by weekday()
+CHART_ROWS = 18          # rows of sheet height per chart
+CHART_COLUMN = "I"       # charts start right of the table (A-G) and one empty column
+
+
+def _coverage_charts(cov) -> None:
+    """One chart per day next to the Coverage table (SCRUM-136, lecturer feedback 12.12.2026).
+
+    Stacked columns: scheduled employees (AssignedEmployees) and, on top, the shortage, so a
+    column reaches the requirement wherever staff is missing; a line shows RequiredEmployees.
+    A column above the line is a surplus. The charts only point at the table's cells: the four
+    data sheets, their columns and values are unchanged, and there are no formulas (spec
+    section 7)."""
+    rows_of: dict = {}
+    for r in range(2, cov.max_row + 1):
+        rows_of.setdefault(cov.cell(r, 1).value, []).append(r)
+    for i, (day, rows) in enumerate(sorted(rows_of.items())):
+        first, last = rows[0], rows[-1]
+        cats = Reference(cov, min_col=2, min_row=first, max_row=last)                 # SlotStart
+        bars = BarChart()
+        bars.type, bars.grouping, bars.overlap = "col", "stacked", 100
+        bars.add_data(Reference(cov, min_col=5, min_row=first, max_row=last), titles_from_data=False)   # Assigned
+        bars.add_data(Reference(cov, min_col=6, min_row=first, max_row=last), titles_from_data=False)   # Shortage
+        bars.series[0].tx = _series_title("משובצים (Assigned)")
+        bars.series[1].tx = _series_title("חוסר (Shortage)")
+        bars.series[0].graphicalProperties.solidFill = "4472C4"
+        bars.series[1].graphicalProperties.solidFill = "C00000"
+        line = LineChart()
+        line.add_data(Reference(cov, min_col=4, min_row=first, max_row=last), titles_from_data=False)   # Required
+        line.series[0].tx = _series_title("נדרשים (Required)")
+        line.series[0].graphicalProperties.line.solidFill = "000000"
+        line.series[0].graphicalProperties.line.width = 22000
+        line.series[0].smooth = False
+        bars.set_categories(cats)
+        line.set_categories(cats)
+        bars += line
+        d = day.date() if isinstance(day, dt.datetime) else day
+        bars.title = f"יום {HEBREW_DAYS[d.weekday()]} {d:%d.%m.%Y}: נדרשים מול משובצים"
+        bars.y_axis.title = "עובדים"
+        bars.x_axis.title = "תחילת חצי שעה"
+        bars.x_axis.number_format = "hh:mm"
+        bars.x_axis.delete = False
+        bars.y_axis.delete = False
+        bars.y_axis.majorGridlines = None
+        bars.roundedCorners = False
+        bars.gapWidth = 40                      # wider columns: easier to see them pass the line
+        bars.legend.position = "b"
+        bars.legend.overlay = False
+        bars.title.overlay = False
+        # Without this, Excel draws the axis titles over the plot area (seen on 12.12.2026).
+        bars.x_axis.title.overlay = False
+        bars.y_axis.title.overlay = False
+        bars.height, bars.width = 8.5, 24
+        cov.add_chart(bars, f"{CHART_COLUMN}{1 + i * CHART_ROWS}")
+
+
+def _series_title(text: str):
+    from openpyxl.chart.series import SeriesLabel
+    return SeriesLabel(v=text)
+
+
 def summary_metrics(data: InputData, schedule: Schedule | None, group_size: int) -> dict:
     """The RunSummary values that come from the schedule itself (empty when there is none)."""
     if schedule is None:
@@ -125,6 +189,9 @@ def write_workbook(path: str | Path, data: InputData, schedule: Schedule | None,
         for e in m.employees:
             emp.append([e.employee_id, e.shift_count, _n(e.paid_hours), _n(e.total_cost), _t(e.preferred_start),
                         e.preferred_count, e.preference_rate, bool(e.min_shifts_exempt)])
+
+    if schedule is not None:
+        _coverage_charts(cov)
 
     _formats(sched, {1: DATE_FMT, **{c: TIME_FMT for c in range(4, 10)}, 11: MONEY_FMT})
     _formats(cov, {1: DATE_FMT, 2: TIME_FMT, 3: TIME_FMT})
