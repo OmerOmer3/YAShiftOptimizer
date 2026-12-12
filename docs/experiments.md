@@ -44,37 +44,53 @@ values are left empty, never 0.
 
 The methods:
 
-* **Engine (CP-SAT).** Lexicographic stages: shortage, then cost (docs/model.md).
+* **Engine.** The system's run (`shiftopt solve`, the MCP tool create_schedule): the greedy first,
+  then CP-SAT in the rest of the budget, returning the better valid schedule (docs/model.md
+  section 5.1, SCRUM-135).
+* **CP-SAT alone.** The same run without the greedy: lexicographic stages, shortage then cost
+  (docs/model.md sections 4-5). Shown so that the comparison with the greedy that spec section 9
+  asks for stays clear.
 * **Greedy.** It covers the half-hour with the most shortage, using the shift that covers the most,
   then the cheapest (docs/model.md section 9, SCRUM-133).
 * **Greedy+LS.** The greedy schedule, then hill climbing, then simulated annealing (section 9.1).
   Its score orders schedules exactly by shortage, then cost.
 
+Every method also gets the coverage proof of the flow lower bound (docs/model.md section 10.2):
+when a schedule's shortage equals the bound, coverage is proven.
+
 ## 3. Results
 
-Medians over seeds 0-2. Every schedule passed the independent checker.
+Medians over seeds 0-2 (the greedy is deterministic: one run). Every schedule passed the
+independent checker. Measured on 12.12.2026 at 15:32.
 
-| Case | Method | Budget | Status | Shortage | Cost: median (range) | First valid | Run time | Proof |
-| --- | --- | --- | --- | --- | --- | --- | --- | --- |
-| Small_10 | Engine | 20 s | OPTIMAL (3/3) | 0 | 11,510 | 0.19 s | 1.1 s | both proven |
-| Small_10 | Greedy | 20 s | FEASIBLE | 1 | 12,605 | 0.03 s | 0.03 s | none |
-| Small_10 | Greedy+LS | 20 s | FEASIBLE | 0 | 11,540 | 0.03 s | 20 s | none |
-| Large_50 | Engine | 20 s | FEASIBLE (3/3) | 24 | 61,245 (58,485-63,360) | 1.34 s | 20 s | shortage proven, cost not |
-| Large_50 | Greedy | 20 s | FEASIBLE | 31 | 67,015 | 0.60 s | 0.60 s | none |
-| Large_50 | Greedy+LS | 20 s | FEASIBLE | 24 | 58,225 (58,180-58,265) | 0.58 s | 20 s | none |
-| Large_50 | Engine | 60 s | OPTIMAL (2/3) | 24 | 57,900 (57,900-57,910) | 1.47 s | 44 s | both proven in 2 of 3 |
-| Large_50 | Greedy | 60 s | FEASIBLE | 31 | 67,015 | 0.60 s | 0.60 s | none |
-| Large_50 | Greedy+LS | 60 s | FEASIBLE | 24 | 58,180 (58,150-58,270) | 0.57 s | 60 s | none |
-| Infeasible | Engine | 20 s | INFEASIBLE | | | | 0.04 s | infeasibility proven |
-| Infeasible | Greedy | 20 s | NO_SOLUTION_FOUND | | | | 0.01 s | none |
-| Infeasible | Greedy+LS | 20 s | NO_SOLUTION_FOUND | | | | 0.02 s | none |
-| Time-out: Large_50 | Engine | 1 s | NO_SOLUTION_FOUND | | | | 1.05 s | none |
-| Time-out: Large_50 | Greedy | 1 s | FEASIBLE | 31 | 67,015 | 0.58 s | 0.58 s | none |
-| Time-out: Large_50 | Greedy+LS | 1 s | FEASIBLE | 24 | 59,800 | 0.60 s | 1.0 s | none |
+| Case | Method | Budget | Status | Shortage | Cost: median (range) | First valid | Run time |
+| --- | --- | --- | --- | --- | --- | --- | --- |
+| Small_10 | Engine | 20 s | OPTIMAL (3/3) | 0 | 11,510 | 0.03 s | 1.8 s |
+| Small_10 | CP-SAT alone | 20 s | OPTIMAL (3/3) | 0 | 11,510 | 0.25 s | 1.6 s |
+| Small_10 | Greedy | 20 s | FEASIBLE | 1 | 12,605 | 0.05 s | 0.05 s |
+| Small_10 | Greedy+LS | 20 s | FEASIBLE | 0 | 11,555 (11,525-11,555) | 0.03 s | 20 s |
+| Large_50 | Engine | 20 s | FEASIBLE (3/3), coverage proven | 24 | 61,835 (60,585-63,430) | 1.01 s | 20 s |
+| Large_50 | CP-SAT alone | 20 s | FEASIBLE (3/3), coverage proven | 24 | 61,925 (61,800-63,290) | 1.71 s | 20 s |
+| Large_50 | Greedy | 20 s | FEASIBLE | 31 | 67,015 | 0.65 s | 0.65 s |
+| Large_50 | Greedy+LS | 20 s | FEASIBLE, coverage proven | 24 | 58,325 (58,280-58,455) | 0.79 s | 20 s |
+| Large_50 | Engine | 60 s | OPTIMAL (3/3) | 24 | 57,900 | 0.70 s | 48 s |
+| Large_50 | CP-SAT alone | 60 s | OPTIMAL (2/3) | 24 | 57,900 | 1.55 s | 54 s |
+| Large_50 | Greedy | 60 s | FEASIBLE | 31 | 67,015 | 1.00 s | 1.00 s |
+| Large_50 | Greedy+LS | 60 s | FEASIBLE, coverage proven | 24 | 58,240 (58,200-58,280) | 0.99 s | 60 s |
+| Infeasible | Engine | 20 s | INFEASIBLE (proof) | | | | 0.08 s |
+| Infeasible | CP-SAT alone | 20 s | INFEASIBLE (proof) | | | | 0.05 s |
+| Infeasible | Greedy | 20 s | NO_SOLUTION_FOUND | | | | 0.02 s |
+| Infeasible | Greedy+LS | 20 s | NO_SOLUTION_FOUND | | | | 0.01 s |
+| Time-out: Large_50 | Engine | 1 s | FEASIBLE (the greedy's schedule) | 31 | 67,015 | 0.79 s | 1.03 s |
+| Time-out: Large_50 | CP-SAT alone | 1 s | NO_SOLUTION_FOUND | | | | 1.04 s |
+| Time-out: Large_50 | Greedy | 1 s | FEASIBLE | 31 | 67,015 | 0.59 s | 0.59 s |
+| Time-out: Large_50 | Greedy+LS | 1 s | FEASIBLE, coverage proven | 24 | 61,035 | 0.74 s | 1.0 s |
+
+The greedy's time varies between runs on this shared server (0.59-1.00 s on the same file).
 
 Repair (engine only, seed 0, budget 20 s). E001 is absent on 4.11.2026 from the approved Small_10
 schedule (shortage 0, cost 11,510). No single replacement exists, so the future shifts were
-re-optimized: shortage 2, **2 changes**, cost 11,370, first valid 0.25 s, run time 1.2 s,
+re-optimized: shortage 2, **2 changes**, cost 11,370, first valid 0.35 s, run time 1.5 s,
 OPTIMAL. The proof covers the re-optimization of future shifts. Started, completed and locked
 shifts were fixed. No baseline method repairs, so there is nothing to compare it with.
 
@@ -82,42 +98,46 @@ shifts were fixed. No baseline method repairs, so there is nothing to compare it
 
 1. **Validity.** Every schedule from every method passed the independent checker. No result had
    to be left out of the comparison.
-2. **Shortage.** The engine reaches the proven minimum (0 and 24) in every run that found a
-   schedule. The greedy leaves 1 and 31 half-hours. The local search reaches the same minimum on
-   both files. It cannot prove that itself, but the lower bound in finding 8 does.
+2. **Shortage.** The engine and CP-SAT alone reach the least possible shortage (0 and 24) in
+   every run with 20 s or more. With 1 s the engine returned the greedy's schedule (31), and
+   CP-SAT alone had none (finding 7). The greedy leaves 1 and 31 half-hours. The local search
+   reaches the same minimum on both files. It cannot prove that itself, but the lower bound in
+   finding 8 does.
 3. **Cost.** With enough time the engine is best and proves it: 11,510 on Small_10 and 57,900 on
-   Large_50 (proven in 2 of 3 seeds at 60 s). With 20 s on Large_50, the local search had a lower
-   cost than the engine (median 58,225 against 61,245), and the engine's cost varied widely
-   between seeds. So the engine's advantage depends on the budget. The reason: with 20 s the
-   coverage stage took 10-17 s, which left 2-10 s for cost. That time is spent *finding* a
-   schedule with shortage 24, not proving it. With the flow lower bound as a constraint, CP-SAT
-   stops the stage the moment it reaches 24, and the stage still took as long (docs/model.md
-   section 10.2).
-4. **Time to the first valid schedule.** The greedy is about twice as fast on Large_50 (0.6 s
-   against 1.1-1.5 s). On Small_10 both take under 0.3 s.
-5. **Proof.** Only the engine proves anything: optimality (OPTIMAL) or that no schedule exists
-   (INFEASIBLE). The greedy and the local search never report OPTIMAL or INFEASIBLE.
-6. **Infeasible input.** The engine proves in 0.04 s that no schedule exists, with a reason
+   Large_50 (all three seeds proven at 60 s; CP-SAT alone proved two of three, which on three
+   seeds may be chance). With 20 s on Large_50, the local search had a lower cost than the engine
+   (median 58,325 against 61,835), and the engine's cost varied widely between seeds. So the
+   engine's advantage depends on the budget. The reason: with 20 s the coverage stage took
+   10-17 s, which left 2-10 s for cost. That time is spent *finding* a schedule with shortage 24,
+   not proving it. With the flow lower bound as a constraint, CP-SAT stops the stage the moment
+   it reaches 24, and the stage still took as long (docs/model.md section 10.2).
+4. **Time to the first valid schedule.** Because the greedy runs first, the engine's first valid
+   schedule comes earlier than CP-SAT's alone: 0.70-1.01 s against 1.55-1.71 s on Large_50 and
+   0.03 s against 0.25 s on Small_10.
+5. **Proof.** Only CP-SAT proves optimality of cost and infeasibility. Coverage is also proven by
+   the flow lower bound, for every method. The greedy and the local search never report OPTIMAL
+   or INFEASIBLE.
+6. **Infeasible input.** The engine proves in under 0.1 s that no schedule exists, with a reason
    (E001 cannot reach 4 shifts). The baselines only report NO_SOLUTION_FOUND. **That does not
    show that no valid schedule exists** (spec section 9); here it is the engine's proof that does.
-7. **Time running out without a proof.** With 1 s on Large_50, the engine did not reach a valid
+7. **Time running out without a proof.** With 1 s on Large_50, CP-SAT alone did not reach a valid
    schedule. It reports NO_SOLUTION_FOUND, not INFEASIBLE, with empty metrics, as spec section 9
-   requires. The greedy did find one in 0.58 s. A schedule therefore exists: a budget that is too
-   short is not a property of the week. The run time (1.05 s) is slightly over the budget because
-   it includes model building and the check.
-
+   requires. A schedule exists, since the greedy found one: a budget that is too short is not a
+   property of the week. **The engine now returns that schedule** (FEASIBLE, reason
+   `GREEDY_SCHEDULE_RETURNED`) instead of NO_SOLUTION_FOUND (SCRUM-135). Run times are about
+   0.03-0.04 s over the budget because they include model building and the check.
 8. **Lower bound on shortage** (docs/model.md section 10.2; `bounds.csv`). A network-flow
    relaxation, computed in under 1 ms, shows that no valid schedule has less than 0 shortage on
    Small_10 and 24 on Large_50. On both course files the engine's and the local search's
-   shortage equals the bound, so even the results that were not proven by the engine are
-   known to have the least possible shortage.
+   shortage equals the bound, so their coverage is proven even when CP-SAT did not prove it.
 
 ## 5. Limits
 
 * Measured on a 2-CPU cloud server, with the engine's 8 workers sharing 2 CPUs. On a computer with
   more cores the engine is expected to be faster. The command above repeats the measurement.
 * Three seeds per case. The engine's cost at 20 s on Large_50 varies widely between seeds, so its
-  median is less certain than the others.
+  median is less certain than the others. The numbers differ a little from the first run of this
+  report (same day, same server), which shows the noise of a shared 2-CPU server.
 * The evaluation file is unknown (up to 50 employees, spec section 9). Large_50 is the closest
   sample.
 * An earlier idea, giving the baseline schedule to CP-SAT as a starting hint, is measured and

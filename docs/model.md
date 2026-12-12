@@ -99,6 +99,47 @@ solving and the independent check, and excludes import, export and the chat clie
 Every run records the solver version, number of workers, random seed, Python version,
 platform and CPU count (spec section 9).
 
+### 5.1 The greedy schedule as a fallback (Jira SCRUM-135)
+
+A run of the first schedule (`run_initial`, `shiftopt/service/runs.py: solve_initial`) uses
+one time budget for two methods:
+
+1. **The greedy** (section 9) runs first, inside the budget. It checks the clock and stops when
+   the budget ends. On Input_Large_50 it takes about 0.6 s.
+2. **CP-SAT** gets the rest of the budget. If less than 0.05 s is left, it does not start,
+   because building its model alone would overrun the budget.
+3. **The run returns the better valid schedule**, by shortage and then cost. On a tie it
+   returns CP-SAT's, which carries its proofs. The comparison uses the totals the independent
+   checker confirms, never the engine's own. If the checker does not confirm CP-SAT's schedule
+   or totals, that is an engine bug: CP-SAT's result is kept as it is, and the run is reported as
+   ERROR (SCRUM-106), so the greedy never hides it.
+
+**Why.** Spec section 9 defines the statuses by the result, not by the algorithm: FEASIBLE is
+"a valid schedule was found", and NO_SOLUTION_FOUND is "no solution within the time". Before
+this change, CP-SAT on Input_Large_50 with 1 s returned NO_SOLUTION_FOUND, although the greedy
+finds a valid schedule in 0.6 s. At the evaluation the examiner brings an input with a solution
+and judges the returned schedule (lecturer feedback, 12.12.2026).
+
+**Statuses and flags describe the returned schedule:**
+
+| Situation | Status | Flags |
+| --- | --- | --- |
+| CP-SAT's schedule is at least as good | CP-SAT's | CP-SAT's, plus the flow bound below |
+| the greedy's is better, or CP-SAT has none | FEASIBLE, reason `GREEDY_SCHEDULE_RETURNED (CP-SAT: ...)` | coverage proven only if its shortage equals a proven bound; cost never proven |
+| CP-SAT proves INFEASIBLE | INFEASIBLE | (the greedy cannot have a schedule then) |
+| CP-SAT proves INFEASIBLE but the greedy has a valid schedule | ERROR, `INFEASIBLE_BUT_GREEDY_FOUND_A_SCHEDULE` | a bug, never reported as a proof |
+| neither has a schedule | NO_SOLUTION_FOUND, never INFEASIBLE | empty |
+
+**The flow bound as a proof.** Coverage is proven when the shortage of the returned schedule
+equals the flow lower bound (section 10.2), whoever found it, because no valid schedule can
+have less. If CP-SAT's cost stage was proven optimal under that shortage, the cost is proven
+too, and the run is OPTIMAL.
+
+`FirstFeasibleSeconds` is the earlier of the two first valid schedules, measured from the
+start of the run. Only CP-SAT can prove infeasibility. The repair runs are unchanged.
+`fallback=False` gives CP-SAT alone; the experiment report shows both, so the comparison with
+the greedy that spec section 9 asks for stays clear.
+
 ## 6. First measurements
 
 Machine: 2 x Intel Xeon @ 2.10 GHz (container), OR-Tools 9.15.6755, 2 workers, seed 0.

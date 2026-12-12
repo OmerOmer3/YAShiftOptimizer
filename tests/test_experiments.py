@@ -12,10 +12,10 @@ def test_runner_writes_every_method_with_empty_unavailable_metrics(tmp_path, cap
                  "--seeds", "0"]) == 0
     rows = list(csv.DictReader(open(out / "results.csv", encoding="utf-8")))
     small = [r for r in rows if r["case"] == "Input_Small_10"]
-    assert {r["method"] for r in small} == {"Engine (CP-SAT)", "Greedy", "Greedy+LS"}
+    assert {r["method"] for r in small} == {"Engine", "CP-SAT alone", "Greedy", "Greedy+LS"}
     assert all(r["valid"] == "TRUE" and r["budget_s"] == "2" for r in small)   # same budget, checked
     inf = {r["method"]: r for r in rows if r["case"] == "Input_Infeasible"}
-    assert inf["Engine (CP-SAT)"]["status"] == "INFEASIBLE"
+    assert inf["Engine"]["status"] == "INFEASIBLE" and inf["CP-SAT alone"]["status"] == "INFEASIBLE"
     assert inf["Greedy"]["status"] == "NO_SOLUTION_FOUND"       # never INFEASIBLE for the greedy
     assert inf["Greedy"]["shortage"] == "" and inf["Greedy"]["cost"] == "" and inf["Greedy"]["first_valid_s"] == ""
     rep = [r for r in rows if r["case"].startswith("Repair")]
