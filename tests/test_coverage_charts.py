@@ -41,6 +41,9 @@ def test_charts_only_point_at_the_coverage_table(exported):
             assert col == col2 and col in "BDEF"           # SlotStart, Required, Assigned, Shortage
             assert 2 <= top <= bottom <= last
         assert "Required" in xml and "Assigned" in xml and "Shortage" in xml
+        # Title, legend and both axis titles sit outside the plot; in Excel the axis titles
+        # covered the plot without this (seen 12.12.2026).
+        assert xml.count('<overlay val="0"/>') == 4
 
 
 def test_each_chart_covers_exactly_its_day(exported):

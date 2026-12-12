@@ -123,9 +123,13 @@ def _coverage_charts(cov) -> None:
         bars.y_axis.delete = False
         bars.y_axis.majorGridlines = None
         bars.roundedCorners = False
+        bars.gapWidth = 40                      # wider columns: easier to see them pass the line
         bars.legend.position = "b"
         bars.legend.overlay = False
         bars.title.overlay = False
+        # Without this, Excel draws the axis titles over the plot area (seen on 12.12.2026).
+        bars.x_axis.title.overlay = False
+        bars.y_axis.title.overlay = False
         bars.height, bars.width = 8.5, 24
         cov.add_chart(bars, f"{CHART_COLUMN}{1 + i * CHART_ROWS}")
 
