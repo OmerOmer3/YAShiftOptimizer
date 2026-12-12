@@ -155,7 +155,7 @@ are counted (40, not 37.5) and that a schedule over 40 is rejected.
 | `shiftopt/engine` | CP-SAT model: shortage first, then cost, one time budget ([docs/model.md](docs/model.md)) | Sprint 2 |
 | `shiftopt/service` | Runs and drafts, approval, locks, absences, repair, comparison | Sprints 2-4 |
 | `shiftopt/mcp_server` | MCP server (SDK 2.x `MCPServer`): typed tools, structured errors, stdio | Sprint 3 |
-| `shiftopt/export` | Output workbook (RunSummary, Schedule, Coverage, EmployeeSummary, Instructions); metrics from the independent checker, values only | Sprint 3 |
+| `shiftopt/export` | Output workbook (RunSummary, Schedule, Coverage, EmployeeSummary, Instructions); metrics from the independent checker, values only; a chart per day on the Coverage sheet (required, scheduled, shortage) | Sprints 3, 6 |
 | `shiftopt/baseline` | Greedy baseline for comparison, checked by the same independent checker ([docs/model.md](docs/model.md), section 9) | Sprint 5 |
 | `shiftopt/bounds.py` | Lower bound on shortage by a min-cost flow relaxation ([docs/model.md](docs/model.md), section 10) | Sprint 5 |
 | `samples/` | Course sample files (input schema 1.0, sample output) | |
