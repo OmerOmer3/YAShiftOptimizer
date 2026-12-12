@@ -13,7 +13,8 @@ shiftopt experiment --out results --cases small,infeasible --budget 5 --seeds 0 
 
 The command writes `results.csv` (one row per run) and `results.md` (hardware, every run, and a
 summary over seeds). The results below are in [experiments/results.csv](experiments/results.csv)
-and [experiments/results.md](experiments/results.md).
+[experiments/results.md](experiments/results.md) and the lower bounds in
+[experiments/bounds.csv](experiments/bounds.csv).
 
 ## 2. Setup
 
@@ -83,11 +84,15 @@ shifts were fixed. No baseline method repairs, so there is nothing to compare it
    to be left out of the comparison.
 2. **Shortage.** The engine reaches the proven minimum (0 and 24) in every run that found a
    schedule. The greedy leaves 1 and 31 half-hours. The local search reaches the same minimum on
-   both files, but cannot know that it has.
+   both files. It cannot prove that itself, but the lower bound in finding 8 does.
 3. **Cost.** With enough time the engine is best and proves it: 11,510 on Small_10 and 57,900 on
    Large_50 (proven in 2 of 3 seeds at 60 s). With 20 s on Large_50, the local search had a lower
    cost than the engine (median 58,225 against 61,245), and the engine's cost varied widely
-   between seeds. So the engine's advantage depends on the budget.
+   between seeds. So the engine's advantage depends on the budget. The reason: with 20 s the
+   coverage stage took 10-17 s, which left 2-10 s for cost. That time is spent *finding* a
+   schedule with shortage 24, not proving it. With the flow lower bound as a constraint, CP-SAT
+   stops the stage the moment it reaches 24, and the stage still took as long (docs/model.md
+   section 10.2).
 4. **Time to the first valid schedule.** The greedy is about twice as fast on Large_50 (0.6 s
    against 1.1-1.5 s). On Small_10 both take under 0.3 s.
 5. **Proof.** Only the engine proves anything: optimality (OPTIMAL) or that no schedule exists
@@ -100,6 +105,12 @@ shifts were fixed. No baseline method repairs, so there is nothing to compare it
    requires. The greedy did find one in 0.58 s. A schedule therefore exists: a budget that is too
    short is not a property of the week. The run time (1.05 s) is slightly over the budget because
    it includes model building and the check.
+
+8. **Lower bound on shortage** (docs/model.md section 10.2; `bounds.csv`). A network-flow
+   relaxation, computed in under 1 ms, shows that no valid schedule has less than 0 shortage on
+   Small_10 and 24 on Large_50. On both course files the engine's and the local search's
+   shortage equals the bound, so even the results that were not proven by the engine are
+   known to have the least possible shortage.
 
 ## 5. Limits
 

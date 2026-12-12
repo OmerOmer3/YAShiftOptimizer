@@ -12,6 +12,10 @@ results.md. Methods:
 * Greedy: the greedy baseline. It has no time budget; it ends when its single pass ends.
 * Greedy+LS: greedy plus local search, which uses the whole budget.
 
+Every run also writes bounds.csv: the flow lower bound on shortage for each input file
+(docs/model.md section 10). No valid schedule has less shortage, so it shows how far a result
+can be from the least possible shortage even without a proof. `--cases bounds` writes it alone.
+
 Cases: Input_Small_10, Input_Large_50 at each budget in --large-budgets, Input_Infeasible, a
 time-out case (Input_Large_50 with --timeout-budget seconds, too short to prove anything) and a
 repair (an absence on the approved Small_10 schedule; the number of changes comes before cost).
@@ -34,6 +38,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 
 from shiftopt.baseline import greedy_schedule, improve
+from shiftopt.bounds import shortage_lower_bound
 from shiftopt.db import Store
 from shiftopt.engine.solver import solver_info
 from shiftopt.ingest import import_workbook
@@ -210,7 +215,8 @@ def build_parser(p: argparse.ArgumentParser | None = None) -> argparse.ArgumentP
                    help="a budget too short to prove anything on Large_50 (the time-out case)")
     p.add_argument("--seeds", default="0,1,2", help="comma-separated seeds for the engine and the local search")
     p.add_argument("--cases", default="small,large,infeasible,timeout,repair",
-                   help="comma-separated subset of: small,large,infeasible,timeout,repair")
+                   help="comma-separated subset of: small,large,infeasible,timeout,repair,bounds "
+                        "(the bounds are always written; 'bounds' alone writes only them)")
     return p
 
 
@@ -245,6 +251,18 @@ def run(args) -> list[Row]:
         if "repair" in cases:
             rows += run_repair_case(args.budget, args.seeds[0], tmp, log)
 
+    with open(out_dir / "bounds.csv", "w", newline="", encoding="utf-8") as fh:
+        w = csv.writer(fh)
+        w.writerow(["input", "shortage_lower_bound", "per_day", "seconds"])
+        for name in ("Input_Small_10", "Input_Large_50", "Input_Infeasible"):
+            store = _store(Path(tempfile.mkdtemp()), "bound", SAMPLES / f"{name}.xlsx")
+            b = shortage_lower_bound(store.load_input(store.active_input_version()))
+            w.writerow([name, b.total, " ".join(f"{d.isoformat()}:{v}" for d, v in b.per_day.items()),
+                        f"{b.seconds:.4f}"])
+            print(f"{name:<42}shortage lower bound {b.total} ({b.seconds:.4f} s)", flush=True)
+    print(f"Wrote {out_dir / 'bounds.csv'}")
+    if not rows:
+        return rows
     with open(out_dir / "results.csv", "w", newline="", encoding="utf-8") as fh:
         w = csv.DictWriter(fh, fieldnames=FIELDS)
         w.writeheader()

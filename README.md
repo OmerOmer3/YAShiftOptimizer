@@ -147,6 +147,7 @@ are counted (40, not 37.5) and that a schedule over 40 is rejected.
 | `shiftopt/mcp_server` | MCP server (SDK 2.x `MCPServer`): typed tools, structured errors, stdio | Sprint 3 |
 | `shiftopt/export` | Output workbook (RunSummary, Schedule, Coverage, EmployeeSummary, Instructions); metrics from the independent checker, values only | Sprint 3 |
 | `shiftopt/baseline` | Greedy baseline for comparison, checked by the same independent checker ([docs/model.md](docs/model.md), section 9) | Sprint 5 |
+| `shiftopt/bounds.py` | Lower bound on shortage by a min-cost flow relaxation ([docs/model.md](docs/model.md), section 10) | Sprint 5 |
 | `samples/` | Course sample files (input schema 1.0, sample output) | |
 | `docs/model.md` | Optimization model: variables, constraints, objective order, time budget | Sprint 2 |
 | `docs/experiments.md` | Experiment report: engine against the greedy and local search, infeasible and time-out cases, a repair ([raw results](docs/experiments/)) | Sprint 5 |

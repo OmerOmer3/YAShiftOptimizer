@@ -20,6 +20,9 @@ def test_runner_writes_every_method_with_empty_unavailable_metrics(tmp_path, cap
     assert inf["Greedy"]["shortage"] == "" and inf["Greedy"]["cost"] == "" and inf["Greedy"]["first_valid_s"] == ""
     rep = [r for r in rows if r["case"].startswith("Repair")]
     assert len(rep) == 1 and rep[0]["changes"] != "" and rep[0]["valid"] == "TRUE"
+    bounds = {r["input"]: r for r in csv.DictReader(open(out / "bounds.csv", encoding="utf-8"))}
+    assert bounds["Input_Small_10"]["shortage_lower_bound"] == "0"
+    assert bounds["Input_Large_50"]["shortage_lower_bound"] == "24"
     md = (out / "results.md").read_text(encoding="utf-8")
     for k in ("machine", "cpu", "solver", "engine_workers", "seeds"):
         assert f"| {k} |" in md                              # hardware, solver, threads, seed (spec 9)
