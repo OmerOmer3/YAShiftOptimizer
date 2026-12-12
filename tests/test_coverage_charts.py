@@ -43,7 +43,8 @@ def test_charts_only_point_at_the_coverage_table(exported):
         assert "Required" in xml and "Assigned" in xml and "Shortage" in xml
         # Title, legend and both axis titles sit outside the plot; in Excel the axis titles
         # covered the plot without this (seen 12.12.2026).
-        assert xml.count('<overlay val="0"/>') == 4
+        # The XML may be written with or without the 'c:' prefix, depending on the environment.
+        assert len(re.findall(r'<(?:c:)?overlay val="0"\s*/>', xml)) == 4
 
 
 def test_each_chart_covers_exactly_its_day(exported):
