@@ -94,9 +94,14 @@ def break_options(t: ShiftTemplate, data: InputData) -> list[tuple[int, ...]]:
     return combos
 
 
+class _OutOfTime(Exception):
+    """The time budget ended before the greedy finished."""
+
+
 class _Builder:
-    def __init__(self, data: InputData):
+    def __init__(self, data: InputData, deadline: float | None = None):
         self.data = data
+        self.deadline = deadline
         self.need: dict[tuple[dt.date, int], int] = {}
         self.required: dict[tuple[dt.date, int], int] = {}
         for d in data.week_dates:
@@ -158,9 +163,14 @@ class _Builder:
         for s in a.working_slots():
             self.need[(d, s)] -= 1
 
+    def check_time(self) -> None:
+        if self.deadline is not None and time.perf_counter() >= self.deadline:
+            raise _OutOfTime()
+
     def cover_demand(self) -> None:
         skipped: set[tuple[dt.date, int]] = set()
         while True:
+            self.check_time()
             open_slots = [(-n, d, s) for (d, s), n in self.need.items() if n > 0 and (d, s) not in skipped]
             if not open_slots:
                 return
@@ -187,6 +197,7 @@ class _Builder:
         """Give every employee at least four shifts. Returns a reason when it cannot."""
         for eid in sorted(self.data.employees):
             while len(self.days_worked[eid]) < MIN_SHIFTS_PER_WEEK:
+                self.check_time()
                 best, best_key = None, None
                 for d in self.data.week_dates:
                     for t in self.data.templates_on(day_of_week(d)):
@@ -204,15 +215,22 @@ class _Builder:
         return None
 
 
-def greedy_schedule(data: InputData) -> GreedyResult:
+def greedy_schedule(data: InputData, *, deadline: float | None = None) -> GreedyResult:
     """Build one schedule greedily and check it with the independent checker.
 
     Time is measured as in spec section 9: from the start of the computation on input that
-    is already imported and validated, including building the schedule and checking it."""
+    is already imported and validated, including building the schedule and checking it.
+
+    deadline: a time.perf_counter() value. When it passes, the greedy stops and reports
+    NO_SOLUTION_FOUND, so a run that includes it never goes over its time budget (SCRUM-135)."""
     t0 = time.perf_counter()
-    b = _Builder(data)
-    b.cover_demand()
-    reason = b.reach_minimum()
+    b = _Builder(data, deadline)
+    try:
+        b.cover_demand()
+        reason = b.reach_minimum()
+    except _OutOfTime:
+        return GreedyResult("NO_SOLUTION_FOUND", None, None, None, None, None, time.perf_counter() - t0,
+                            f"The time budget ended before the greedy finished. {NO_PROOF_NOTE}")
     if reason is not None:
         return GreedyResult("NO_SOLUTION_FOUND", None, None, None, None, None,
                             time.perf_counter() - t0, f"No valid schedule found: {reason}. {NO_PROOF_NOTE}")

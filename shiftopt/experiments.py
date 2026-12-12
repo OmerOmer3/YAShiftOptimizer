@@ -5,7 +5,8 @@
 Runs every method on the same data with the same time budget and writes results.csv and
 results.md. Methods:
 
-* Engine: CP-SAT through the same service as `shiftopt solve` (run_initial), so the time is
+* Engine: the system's run, through the same service as `shiftopt solve` (run_initial): the
+  greedy first, then CP-SAT, returning the better schedule (SCRUM-135). The time is
   exactly the time the system reports: from entering the optimization on input that is already
   imported and validated, including model building, solving and the independent check. Import,
   the language model, approval and export are outside the measurement (spec section 9).
@@ -107,11 +108,11 @@ def _store(tmp: Path, name: str, workbook: Path) -> Store:
     return store
 
 
-def engine_row(case: str, store: Store, budget: float, seed: int) -> Row:
+def engine_row(case: str, store: Store, budget: float, seed: int, *, fallback: bool = True) -> Row:
     from shiftopt.service.runs import run_initial
-    r = run_initial(store, budget, workers=ENGINE_WORKERS, seed=seed).run
+    r = run_initial(store, budget, workers=ENGINE_WORKERS, seed=seed, fallback=fallback).run
     si = r.solver_info
-    return Row(case, "Engine (CP-SAT)", budget, seed, r.validation_passed, r.status, r.total_shortage_slots,
+    return Row(case, "Engine" if fallback else "CP-SAT alone", budget, seed, r.validation_passed, r.status, r.total_shortage_slots,
                r.total_cost, r.first_feasible_seconds, r.optimization_seconds, r.coverage_proven, r.cost_proven,
                r.termination_reason, f"{si.get('solver')} {si.get('solver_version')}, workers={si.get('num_workers')}, "
                                      f"seed={si.get('random_seed')}", extra={"run": r})
@@ -129,6 +130,9 @@ def run_case(case: str, workbook: Path, budget: float, seeds: list[int], tmp: Pa
     rows = []
     for seed in seeds:
         rows.append(engine_row(case, store, budget, seed))
+        log(rows[-1])
+    for seed in seeds:
+        rows.append(engine_row(case, store, budget, seed, fallback=False))
         log(rows[-1])
     rows.append(baseline_row(case, "Greedy", greedy_schedule(data), budget, None))
     log(rows[-1])
@@ -151,7 +155,7 @@ def run_repair_case(budget: float, seed: int, tmp: Path, log) -> list[Row]:
     out = run_repair(store, budget, workers=ENGINE_WORKERS, seed=seed, now=REPAIR_NOW)
     r = out.run
     si = r.solver_info
-    row = Row(f"Repair: {eid} absent {day.isoformat()} (Small_10)", "Engine (CP-SAT)", budget, seed,
+    row = Row(f"Repair: {eid} absent {day.isoformat()} (Small_10)", "Engine", budget, seed,
               r.validation_passed, r.status, r.total_shortage_slots, r.total_cost, r.first_feasible_seconds,
               r.optimization_seconds, r.coverage_proven, r.cost_proven, r.termination_reason if out.mode in r.termination_reason else f"{r.termination_reason}; {out.mode}",
               f"{si.get('solver')} {si.get('solver_version')}, workers={si.get('num_workers')}, "
