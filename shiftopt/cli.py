@@ -17,6 +17,7 @@ so the optimizer can be measured in isolation (spec section 9).
     shiftopt compare SV-0002                 (what a draft changes, and shortage and cost before and after)
     shiftopt greedy [--compare RUN-0001] [--local-search SECONDS --seed N]
                                              (greedy baseline, optionally improved by local search, next to an engine run)
+    shiftopt experiment --out results        (experiments for the report: same data and budget for every method)
     shiftopt --now 2026-11-03T07:00 ...      (fixed current time for demos; default: the computer's clock)
 
 Exit codes: 0 success, 1 a schedule failed validation, no schedule was produced or an
@@ -381,6 +382,11 @@ def main(argv=None) -> int:
                     help="improve the greedy schedule by local search within this time budget")
     pg.add_argument("--seed", type=int, default=0, help="random seed for the local search (default 0)")
     pg.set_defaults(fn=_cmd_greedy)
+
+    from shiftopt import experiments
+    px = sub.add_parser("experiment", help="run the experiments for the report (same data and budget for every method)")
+    experiments.build_parser(px)
+    px.set_defaults(fn=lambda a: experiments.main_from_args(a))
 
     pr = sub.add_parser("runs", help="list stored runs")
     pr.set_defaults(fn=_cmd_runs)
