@@ -273,3 +273,77 @@ report, with more seeds.
 
 The full comparison, with the same time budget for every method, is the experiment report
 (SCRUM-46).
+
+## 10. Complexity and a lower bound on shortage (Jira SCRUM-83)
+
+### 10.1 What can be said about complexity
+
+For the first schedule of a week (not a repair), two observations follow directly from the spec:
+
+1. **Within one day, employees differ only in whether they are available.** Templates, breaks,
+   costs and coverage do not depend on who works. The weekly rules (one shift a day, 4-5 shifts,
+   40 paid hours) depend only on which days an employee works. The 40 hours cannot bind on their
+   own: templates are 4, 6 or 8 hours (spec section 6), so five shifts are at most 40 hours.
+   A schedule is therefore a choice, for each day d, of a multiset of k_d *work patterns*
+   (template plus break times), together with an assignment of employees to days. The
+   assignment exists exactly when there is a bipartite b-matching: each employee is matched to
+   4-5 of their available days, and day d to exactly k_d employees. That is a max-flow problem
+   with lower bounds, solvable in polynomial time.
+2. **The number of work patterns per day is bounded by constants of the spec.** A day has at
+   most 48 half-hours, durations are 4, 6 or 8 hours, and the break rules are fixed. Call that
+   bound P.
+
+So, for the spec's fixed parameters, the problem can be solved in time polynomial in the number
+of employees N. Enumerate the at most (N+1)^6 vectors (k_1, ..., k_6). For each, check the
+b-matching, and for each day take the best multiset of k_d patterns, which is O(k^(P-1)). The
+lexicographic objective splits by day, because days do not share coverage. This algorithm is
+useless in practice, because P is in the hundreds. **We therefore do not claim that the
+problem is NP-hard.** For these fixed parameters, that claim would imply P = NP. Nor do we prove
+anything about generalizations (a horizon or shift lengths given in the input).
+
+The choice of an exact solver with a time budget (CP-SAT, section 4) rests on practical grounds:
+three lexicographic objectives with proofs, break placement, a shared time budget, the same
+model reused for repair, and the measurements in docs/experiments.md. It does not rest on a
+hardness result. In a repair, locked and started shifts tie specific employees to specific
+days, so observation 1 does not hold there.
+
+### 10.2 The flow lower bound (`shiftopt/bounds.py`)
+
+**Relaxation.** Keep, per day, only "each available employee works at most one shift". Drop the
+weekly rules, and let a shift cover its whole interval, breaks included. Every schedule that is
+valid in the real problem is valid here too, with at least the same coverage. So the relaxation's
+least shortage is a **lower bound on the shortage of every valid schedule**.
+
+**Why it is polynomial.** Without the per-employee rules, the coverage matrix of a day has the
+consecutive-ones property (each template covers consecutive half-hours), so it is totally
+unimodular. Concretely, each day is a min-cost flow:
+
+* nodes are the half-hour boundaries of the day;
+* A_d units of flow, one per employee available that day, travel from the first boundary to the
+  last;
+* a template is an arc from its start to its end, and a unit on it is working;
+* the arc between consecutive boundaries is "idle in that half-hour". Every unit crosses every
+  half-hour, so coverage = A_d - idle. The shortage max(0, required - A_d + idle) is convex in
+  idle: up to A_d - required idle units cost 0, each further one costs 1, plus the constant
+  max(0, required - A_d).
+
+The flow solution is integral, and its cost is the day's bound. The relaxation lets one unit take
+two shifts of the same day that do not overlap. That only widens the relaxation, so the bound
+stays valid. The week's bound is the sum over the days.
+
+**Values** (`shiftopt experiment --cases bounds`, under 1 ms per file):
+
+| Input | Lower bound | Engine, proven | Note |
+| --- | --- | --- | --- |
+| Input_Small_10 | 0 | 0 | tight |
+| Input_Large_50 | 24 (4 per day) | 24 | tight: the bound alone proves that 24 is the least shortage |
+| Input_Infeasible | 0 | no valid schedule | the bound says nothing about feasibility |
+
+On random small weeks (tests/test_bounds.py) the bound is often below the optimum, for example 30
+against 50, because it ignores breaks and the weekly rules. It is a bound, not an estimate.
+
+**Rejected: the bound as a constraint in the engine.** Adding `total_shortage >= bound` lets
+CP-SAT stop the coverage stage as soon as it reaches the bound. Measured on Large_50, 20 s,
+seeds 0-2: the coverage stage still took 11.8-17.2 s (10.0-17.5 s without the constraint), and
+cost was not consistently better (61,670-64,850 against 59,675-65,130). This shows that the coverage stage spends its time *finding* a schedule with
+shortage 24, not proving that 24 is the least. The engine is left unchanged.
