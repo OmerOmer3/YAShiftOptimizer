@@ -103,6 +103,15 @@ Tools so far: `get_system_status` (also shows the current time the server uses),
 Every number the assistant reports comes from a tool result; business errors come back as
 `{"ok": false, "error": {"code", "message", "candidates"}}` so the assistant can ask the manager.
 
+**Security settings** (threat model: [docs/security.md](docs/security.md)):
+
+* `import_input` reads files only from the user's home folder (desktop, downloads, OneDrive).
+  To allow another folder, add `--import-dir <folder>` to `args`, or set `SHIFTOPT_IMPORT_DIRS`
+  in `env` (several folders separated by `;` on Windows, `:` elsewhere).
+* In the client, keep `approve_draft` on **Needs approval** (Claude Desktop: the connector's tool
+  permissions). Approval is the one action that changes the active schedule; this way a person
+  confirms every approval, even if text in the data tries to trigger one.
+
 ## Test
 
 ```bash
@@ -150,6 +159,7 @@ are counted (40, not 37.5) and that a schedule over 40 is rejected.
 | `shiftopt/bounds.py` | Lower bound on shortage by a min-cost flow relaxation ([docs/model.md](docs/model.md), section 10) | Sprint 5 |
 | `samples/` | Course sample files (input schema 1.0, sample output) | |
 | `docs/model.md` | Optimization model: variables, constraints, objective order, time budget | Sprint 2 |
+| `docs/security.md` | Threat model and defenses: prompt injection, path traversal, least privilege | Sprint 6 |
 | `docs/experiments.md` | Experiment report: engine against the greedy and local search, infeasible and time-out cases, a repair ([raw results](docs/experiments/)) | Sprint 5 |
 | `shiftopt/experiments.py` | Runner for the experiment report (`shiftopt experiment`) | Sprint 5 |
 

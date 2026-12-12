@@ -80,6 +80,16 @@ class ImportResult:
         return self.status == "OK"
 
 
+MAX_SHOWN = 60  # longest cell value quoted back in an error message (SCRUM-138)
+
+
+def _shown(v) -> str:
+    """A cell value quoted for an error message: as data, never longer than MAX_SHOWN, so a
+    hostile or huge cell cannot flood the message or pass for an instruction (SCRUM-138)."""
+    r = repr(v)
+    return r if len(r) <= MAX_SHOWN else r[:MAX_SHOWN - 5] + "...' (cut)"
+
+
 class _TypeErr(Exception):
     pass
 
@@ -91,21 +101,21 @@ def _is_empty(v) -> bool:
 
 def _as_text(v) -> str:
     if not isinstance(v, str):
-        raise _TypeErr(f"expected text, got {type(v).__name__} {v!r}")
+        raise _TypeErr(f"expected text, got {type(v).__name__} {_shown(v)}")
     return v.strip()
 
 
 def _as_int(v) -> int:
     if isinstance(v, bool) or not isinstance(v, (int, float)):
-        raise _TypeErr(f"expected a whole number, got {type(v).__name__} {v!r}")
+        raise _TypeErr(f"expected a whole number, got {type(v).__name__} {_shown(v)}")
     if isinstance(v, float) and not v.is_integer():
-        raise _TypeErr(f"expected a whole number, got {v!r}")
+        raise _TypeErr(f"expected a whole number, got {_shown(v)}")
     return int(v)
 
 
 def _as_number(v) -> float:
     if isinstance(v, bool) or not isinstance(v, (int, float)):
-        raise _TypeErr(f"expected a number, got {type(v).__name__} {v!r}")
+        raise _TypeErr(f"expected a number, got {type(v).__name__} {_shown(v)}")
     return float(v)
 
 
@@ -122,12 +132,12 @@ def _as_time_minutes(v) -> int:
         return time_to_minutes(v)
     if isinstance(v, (int, float)) and not isinstance(v, bool):
         if not 0 <= v < 1:
-            raise _TypeErr(f"expected a time, got number {v!r}")
+            raise _TypeErr(f"expected a time, got number {_shown(v)}")
         total = round(v * MINUTES_PER_DAY * 60)
         if total % 60:
-            raise _TypeErr(f"time value {v!r} is not a whole minute")
+            raise _TypeErr(f"time value {_shown(v)} is not a whole minute")
         return total // 60
-    raise _TypeErr(f"expected a time, got {type(v).__name__} {v!r}")
+    raise _TypeErr(f"expected a time, got {type(v).__name__} {_shown(v)}")
 
 
 def _as_date(v) -> dt.date:
@@ -139,7 +149,7 @@ def _as_date(v) -> dt.date:
         return v
     if isinstance(v, (int, float)) and not isinstance(v, bool) and float(v).is_integer() and v > 1:
         return (EXCEL_EPOCH + dt.timedelta(days=int(v))).date()
-    raise _TypeErr(f"expected a date, got {type(v).__name__} {v!r}")
+    raise _TypeErr(f"expected a date, got {type(v).__name__} {_shown(v)}")
 
 
 # ---------------------------------------------------------------- sheet reading
