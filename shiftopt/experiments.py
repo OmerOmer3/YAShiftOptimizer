@@ -164,6 +164,37 @@ def run_repair_case(budget: float, seed: int, tmp: Path, log) -> list[Row]:
     return [row]
 
 
+def run_generated(args, out_dir: Path) -> None:
+    """The engine on generated inputs unlike the samples (SCRUM-139): import, solve within the
+    budget, the independent check, and the flow lower bound. Writes generated.csv."""
+    from shiftopt.bounds import shortage_lower_bound as lb
+    from shiftopt.generate import generate
+    from shiftopt.service.runs import run_initial
+    a, _, b = str(args.generated_seeds).partition("-")
+    seeds = range(int(a), int(b or a) + 1)
+    with tempfile.TemporaryDirectory() as t, open(out_dir / "generated.csv", "w", newline="", encoding="utf-8") as fh:
+        w = csv.writer(fh)
+        w.writerow(["seed", "employees", "activity_days", "templates", "import", "status", "valid", "shortage",
+                    "shortage_lower_bound", "cost", "first_valid_s", "run_s", "termination"])
+        for seed in seeds:
+            path = Path(t) / f"gen_{seed}.xlsx"
+            generate(seed).save(path)
+            store = Store(Path(t) / f"gen_{seed}.db")
+            out = import_workbook(store, path)
+            if out.status != "OK":
+                w.writerow([seed, "", "", "", out.status] + [""] * 8)
+                continue
+            data = store.load_input(out.input_version)
+            r = run_initial(store, args.budget, workers=ENGINE_WORKERS, seed=args.seeds[0]).run
+            row = [seed, len(data.employees), len({d for d, _ in data.demand}), len(data.templates), "OK",
+                   r.status, _md_value(r.validation_passed), _md_value(r.total_shortage_slots), lb(data).total,
+                   _md_value(r.total_cost, "{:.2f}"), _md_value(r.first_feasible_seconds, "{:.3f}"),
+                   f"{r.optimization_seconds:.3f}", r.termination_reason]
+            w.writerow(row)
+            print("generated", *row, flush=True)
+    print(f"Wrote {out_dir / 'generated.csv'}")
+
+
 def _md_value(v, fmt="{}"):
     if v is None:
         return ""
@@ -218,8 +249,9 @@ def build_parser(p: argparse.ArgumentParser | None = None) -> argparse.ArgumentP
     p.add_argument("--timeout-budget", type=float, default=1.0,
                    help="a budget too short to prove anything on Large_50 (the time-out case)")
     p.add_argument("--seeds", default="0,1,2", help="comma-separated seeds for the engine and the local search")
+    p.add_argument("--generated-seeds", default="1-20", help="seeds for the 'generated' case, e.g. 1-20")
     p.add_argument("--cases", default="small,large,infeasible,timeout,repair",
-                   help="comma-separated subset of: small,large,infeasible,timeout,repair,bounds "
+                   help="comma-separated subset of: small,large,infeasible,timeout,repair,generated,bounds "
                         "(the bounds are always written; 'bounds' alone writes only them)")
     return p
 
@@ -265,6 +297,8 @@ def run(args) -> list[Row]:
                         f"{b.seconds:.4f}"])
             print(f"{name:<42}shortage lower bound {b.total} ({b.seconds:.4f} s)", flush=True)
     print(f"Wrote {out_dir / 'bounds.csv'}")
+    if "generated" in cases:
+        run_generated(args, out_dir)
     if not rows:
         return rows
     with open(out_dir / "results.csv", "w", newline="", encoding="utf-8") as fh:

@@ -18,6 +18,7 @@ so the optimizer can be measured in isolation (spec section 9).
     shiftopt greedy [--compare RUN-0001] [--local-search SECONDS --seed N]
                                              (greedy baseline, optionally improved by local search, next to an engine run)
     shiftopt experiment --out results        (experiments for the report: same data and budget for every method)
+    shiftopt generate-input --seed 7 --out week.xlsx  (a valid input unlike the samples, for testing)
     shiftopt --now 2026-11-03T07:00 ...      (fixed current time for demos; default: the computer's clock)
 
 Exit codes: 0 success, 1 a schedule failed validation, no schedule was produced or an
@@ -387,6 +388,11 @@ def main(argv=None) -> int:
     px = sub.add_parser("experiment", help="run the experiments for the report (same data and budget for every method)")
     experiments.build_parser(px)
     px.set_defaults(fn=lambda a: experiments.main_from_args(a))
+
+    from shiftopt import generate as gen
+    pgi = sub.add_parser("generate-input", help="write a valid input workbook unlike the course samples, for testing")
+    gen.build_parser(pgi)
+    pgi.set_defaults(fn=lambda a: gen.main_from_args(a))
 
     pr = sub.add_parser("runs", help="list stored runs")
     pr.set_defaults(fn=_cmd_runs)

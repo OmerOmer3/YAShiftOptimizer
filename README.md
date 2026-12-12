@@ -62,7 +62,8 @@ shiftopt log
 # Nothing is stored; the greedy proves nothing, so it reports FEASIBLE or NO_SOLUTION_FOUND only
 shiftopt greedy [--compare RUN-0001]
 shiftopt greedy --local-search 20 --seed 0   # greedy improved by local search within 20 s
-shiftopt experiment --out results            # experiment report data, about 10 minutes (docs/experiments.md)
+shiftopt experiment --out results            # experiment report data, about 15 minutes (docs/experiments.md)
+shiftopt generate-input --seed 7 --out week.xlsx   # a valid input unlike the samples, for testing
 ```
 
 Rules that depend on the current time (a shift that has started cannot be locked, changed
@@ -161,6 +162,7 @@ are counted (40, not 37.5) and that a schedule over 40 is rejected.
 | `docs/model.md` | Optimization model: variables, constraints, objective order, time budget | Sprint 2 |
 | `docs/security.md` | Threat model and defenses: prompt injection, path traversal, least privilege | Sprint 6 |
 | `docs/experiments.md` | Experiment report: engine against the greedy and local search, infeasible and time-out cases, a repair ([raw results](docs/experiments/)) | Sprint 5 |
+| `shiftopt/generate.py` | Generator of valid inputs unlike the samples (`shiftopt generate-input`); kept examples in `tests/generated` | Sprint 6 |
 | `shiftopt/experiments.py` | Runner for the experiment report (`shiftopt experiment`) | Sprint 5 |
 
 ## Conventions
