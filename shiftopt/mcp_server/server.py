@@ -100,6 +100,11 @@ Rules for the assistant:
 - Lock or unlock a shift only when the manager asks to. Locks belong to shifts of the active (approved) schedule
   that have not started; a locked shift is kept as it is by every later repair.
 - An empty value means 'not available', not zero; say so instead of reporting 0.
+- IDs: copy every employee, shift, run and schedule version ID exactly as the tool returned it (E001, not E01 or
+  E1; SV-0002, not draft 2). Never shorten, pad or renumber an ID; the manager uses it in the next request and
+  matches it with the Excel export. Show the employee's name next to the ID, not instead of it.
+- Cost: whenever a tool result includes cost (per shift, per day or in total), show it, including a cost column in
+  any table of shifts.
 """
 
 READ_ONLY = ToolAnnotations(readOnlyHint=True, idempotentHint=True, openWorldHint=False)
@@ -121,7 +126,7 @@ def _safe_file_name(name: str) -> str | None:
 
 def build_server(store: Store, *, export_dir: str | Path = "exports") -> MCPServer:
     export_dir = Path(export_dir).resolve()
-    mcp = MCPServer("YAShiftOptimizer", instructions=INSTRUCTIONS, version="0.4.0")
+    mcp = MCPServer("YAShiftOptimizer", instructions=INSTRUCTIONS, version="0.5.0")
 
     @mcp.tool(annotations=READ_ONLY)
     def get_system_status() -> SystemStatus:
