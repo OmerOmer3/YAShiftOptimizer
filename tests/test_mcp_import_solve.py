@@ -22,8 +22,9 @@ def store(tmp_path):
 
 
 @pytest.fixture
-def srv(store, tmp_path):
-    return build_server(store, export_dir=tmp_path / "exports")
+def srv(store, tmp_path, small_input):
+    # The samples and tmp_path are outside the home folder of the test machine: allow them (SCRUM-138).
+    return build_server(store, export_dir=tmp_path / "exports", import_dirs=[tmp_path, small_input.parent])
 
 
 # ------------------------------------------------------------------ import_input
