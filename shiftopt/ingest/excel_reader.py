@@ -11,6 +11,9 @@ engine as INFEASIBLE (spec section 6, last paragraph).
 from __future__ import annotations
 
 import datetime as dt
+import math
+import unicodedata
+import zipfile
 from collections import Counter
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -82,6 +85,21 @@ class ImportResult:
 
 MAX_SHOWN = 60  # longest cell value quoted back in an error message (SCRUM-138)
 
+# Resource limits (SCRUM-137). Not spec rules: wide bounds that no real week reaches (a sample
+# sheet is about 0.02 MB unpacked; the evaluation file has up to 50 employees), so they never
+# refuse a valid file, but stop zip bombs and huge files before or while they are parsed.
+MAX_FILE_BYTES = 10 * 1024 * 1024          # the .xlsx file itself
+MAX_ZIP_ENTRIES = 200
+MAX_UNPACKED_BYTES = 20 * 1024 * 1024      # all parts together, unpacked
+MAX_PART_BYTES = 5 * 1024 * 1024           # one part (a sheet), unpacked
+MAX_RATIO = 100                            # unpacked / packed, for a part above 1 MB: a zip bomb
+MAX_ROWS = 5000                            # data rows per sheet
+MAX_TEXT = 100                             # characters in an ID, a name or another text field
+MAX_NUMBER = 1_000_000                     # RequiredEmployees, Cost and other numbers
+# Bidirectional override characters can make text display differently from what it is
+# ("Trojan Source"); with control characters they are refused in text fields.
+_BIDI_OVERRIDES = set("\u202a\u202b\u202c\u202d\u202e\u2066\u2067\u2068\u2069")
+
 
 def _shown(v) -> str:
     """A cell value quoted for an error message: as data, never longer than MAX_SHOWN, so a
@@ -91,7 +109,9 @@ def _shown(v) -> str:
 
 
 class _TypeErr(Exception):
-    pass
+    def __init__(self, message: str, code: str = "WRONG_TYPE"):
+        super().__init__(message)
+        self.code = code
 
 
 # ---------------------------------------------------------------- cell coercion
@@ -102,12 +122,24 @@ def _is_empty(v) -> bool:
 def _as_text(v) -> str:
     if not isinstance(v, str):
         raise _TypeErr(f"expected text, got {type(v).__name__} {_shown(v)}")
-    return v.strip()
+    v = v.strip()
+    if len(v) > MAX_TEXT:
+        raise _TypeErr(f"text of {len(v):,} characters is longer than the limit of {MAX_TEXT}", "TOO_LONG")
+    bad = next((ch for ch in v if unicodedata.category(ch) == "Cc" or ch in _BIDI_OVERRIDES), None)
+    if bad is not None:
+        raise _TypeErr(f"text contains the control character U+{ord(bad):04X}", "CONTROL_CHARACTER")
+    return v
+
+
+def _finite(v) -> None:
+    if not math.isfinite(v) or abs(v) > MAX_NUMBER:
+        raise _TypeErr(f"number {_shown(v)} is outside the allowed range (up to {MAX_NUMBER:,})", "OUT_OF_RANGE")
 
 
 def _as_int(v) -> int:
     if isinstance(v, bool) or not isinstance(v, (int, float)):
         raise _TypeErr(f"expected a whole number, got {type(v).__name__} {_shown(v)}")
+    _finite(v)
     if isinstance(v, float) and not v.is_integer():
         raise _TypeErr(f"expected a whole number, got {_shown(v)}")
     return int(v)
@@ -116,6 +148,7 @@ def _as_int(v) -> int:
 def _as_number(v) -> float:
     if isinstance(v, bool) or not isinstance(v, (int, float)):
         raise _TypeErr(f"expected a number, got {type(v).__name__} {_shown(v)}")
+    _finite(v)
     return float(v)
 
 
@@ -169,6 +202,11 @@ class _Sheet:
             else:
                 errors.append(InputIssue(name, 1, col, "required column is missing", "MISSING_COLUMN"))
                 self.ok = False
+        if ws.max_row - 1 > MAX_ROWS:
+            errors.append(InputIssue(name, None, None, f"{ws.max_row - 1:,} rows is more than the limit of "
+                                     f"{MAX_ROWS:,} data rows per sheet", "TOO_LARGE"))
+            self.ok = False
+            return
         for rng in ws.merged_cells.ranges:
             errors.append(InputIssue(name, rng.min_row, None, f"merged cells {rng.coord} are not allowed", "MERGED_CELLS"))
         for r_i, row in enumerate(ws.iter_rows(min_row=2), start=2):
@@ -199,18 +237,66 @@ class _Collector:
         try:
             return conv(v)
         except _TypeErr as e:
-            self.add(sheet, row_no, col, str(e), "WRONG_TYPE")
+            self.add(sheet, row_no, col, str(e), e.code)
             return None
 
 
 # ---------------------------------------------------------------- public API
+def _package_problem(path: Path) -> InputIssue | None:
+    """Checks on the .xlsx package before any part is parsed (SCRUM-137): size, zip bomb,
+    macros. Allowlist: only a plain xlsx workbook within the resource limits passes."""
+    def issue(msg, code):
+        return InputIssue("(file)", None, None, msg, code)
+    try:
+        size = path.stat().st_size
+    except OSError as e:
+        return issue(f"cannot read the file: {type(e).__name__}", "UNREADABLE")
+    if size > MAX_FILE_BYTES:
+        return issue(f"the file is {size / 2**20:.1f} MB, more than the limit of {MAX_FILE_BYTES // 2**20} MB", "TOO_LARGE")
+    try:
+        with zipfile.ZipFile(path) as z:
+            parts = z.infolist()
+            if len(parts) > MAX_ZIP_ENTRIES:
+                return issue(f"the workbook has {len(parts)} parts, more than the limit of {MAX_ZIP_ENTRIES}", "TOO_LARGE")
+            if sum(p.file_size for p in parts) > MAX_UNPACKED_BYTES:
+                return issue(f"the workbook unpacks to more than {MAX_UNPACKED_BYTES // 2**20} MB", "TOO_LARGE")
+            for p in parts:
+                if p.file_size > MAX_PART_BYTES or (
+                        p.file_size > 1024 * 1024 and p.file_size > MAX_RATIO * max(p.compress_size, 1)):
+                    return issue(f"part {_shown(p.filename)} unpacks to {p.file_size / 2**20:.1f} MB "
+                                 "(too large or too highly compressed)", "TOO_LARGE")
+            names = {p.filename.lower() for p in parts}
+            if any(n.endswith("vbaproject.bin") for n in names) or (
+                    "[content_types].xml" in names and b"macroenabled" in z.read("[Content_Types].xml").lower()):
+                return issue("the workbook contains macros; only a plain .xlsx workbook is accepted", "MACROS")
+    except zipfile.BadZipFile:
+        return issue("cannot open workbook: the file is not an .xlsx (zip) package", "UNREADABLE")
+    except Exception as e:  # a damaged package: bad compressed data, an unknown method (found by fuzzing)
+        return issue(f"cannot open workbook: the package is damaged ({type(e).__name__})", "UNREADABLE")
+    return None
+
+
 def read_input(path: str | Path) -> ImportResult:
+    """Read and validate a workbook. Fails closed (SCRUM-137): whatever the file holds, the
+    result is OK or INVALID_INPUT with an explanation, never an exception."""
     path = Path(path)
+    problem = _package_problem(path)
+    if problem is not None:
+        return ImportResult("INVALID_INPUT", errors=[problem])
+    try:
+        return _read_checked(path)
+    except Exception as e:  # a malformed part that the checks above cannot see
+        return ImportResult("INVALID_INPUT", errors=[InputIssue(
+            "(file)", None, None, f"the workbook could not be read safely ({type(e).__name__})", "UNREADABLE")])
+
+
+def _read_checked(path: Path) -> ImportResult:
     col = _Collector()
     try:
         wb = openpyxl.load_workbook(path, data_only=False)
     except Exception as e:  # not a readable xlsx
-        return ImportResult("INVALID_INPUT", errors=[InputIssue("(file)", None, None, f"cannot open workbook: {e}", "UNREADABLE")])
+        return ImportResult("INVALID_INPUT", errors=[InputIssue("(file)", None, None,
+                                                                f"cannot open workbook: {_shown(str(e))}", "UNREADABLE")])
 
     sheets: dict[str, _Sheet] = {}
     for name in REQUIRED_COLUMNS:

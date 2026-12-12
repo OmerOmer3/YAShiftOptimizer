@@ -1,9 +1,8 @@
 # Security: threat model and defenses (Jira SCRUM-138, SCRUM-137)
 
 Lecturer feedback (12.12.2026) asked us to handle malicious input and edge cases. This document
-covers the chat path: text and paths that reach the MCP server's tools (SCRUM-138). Hostile
-Excel files at import (zip bombs, formulas, resource limits, fuzzing) are SCRUM-137 and will be
-added here.
+covers the chat path: text and paths that reach the MCP server's tools (SCRUM-138, sections
+1-4), and hostile Excel files at import and in the export (SCRUM-137, section 5).
 
 The spec frames what must hold. Spec section 4: the MCP server "exposes defined operations,
 validates parameters and returns reliable data to the client". Numbers come from tool results;
@@ -46,3 +45,47 @@ names may be Hebrew or English. So names are kept as data and never filtered.
   explains the safe setting.
 * A language model can still be confused by text in the data. The defenses above make sure that
   such confusion cannot change the active schedule or reach files outside the allowed folders.
+
+## 5. Hostile files (Jira SCRUM-137)
+
+An audit ran real hostile files through the import before any change. It found a crash (a cost
+of `1e300` raised OverflowError while saving), formula injection (a text ID `=1+1` became five
+live formulas in the exported workbook), denial of service (200,000 rows: 43 s and 420 MB, then
+accepted), a workbook with macros accepted, a 1,000,000-character name accepted, and infinity
+accepted as a cost.
+
+**Fail closed.** Whatever a file holds, the import ends in OK or INVALID_INPUT with sheet, row,
+column and a reason (spec section 6). It never raises an exception, and a refused file never
+replaces the active input. Checks run in layers, cheapest first:
+
+| Layer | Check | Code | Limit |
+| --- | --- | --- | --- |
+| Package, before parsing | not a zip, not a workbook, damaged compressed data | UNREADABLE | |
+| | file size | TOO_LARGE | 10 MB |
+| | number of parts, total unpacked size | TOO_LARGE | 200 parts, 20 MB |
+| | **zip bomb**: one part too large or too highly compressed | TOO_LARGE | 5 MB unpacked, or more than 100:1 above 1 MB |
+| | macros (`vbaProject.bin`, a macro-enabled content type): **allowlist**, only a plain xlsx | MACROS | |
+| Sheet | rows | TOO_LARGE | 5,000 data rows |
+| | formulas and merged cells (spec section 6) | FORMULA, MERGED_CELLS | |
+| Cell | types, dates with a time part, numbers as text and the reverse (spec section 6) | WRONG_TYPE | |
+| | text length | TOO_LONG | 100 characters |
+| | control characters, and bidirectional overrides ("Trojan Source": U+202E shows text reversed) | CONTROL_CHARACTER | |
+| | numbers: finite (no infinity or NaN) and in range | OUT_OF_RANGE | up to 1,000,000 |
+| Anything else while reading | an unexpected failure on a crafted part | UNREADABLE | |
+
+The limits are not spec rules. They are wide bounds that no real week reaches: a sample sheet
+is about 0.02 MB unpacked, and the evaluation file has up to 50 employees (spec section 9). So
+they never refuse a valid file. Hebrew names with ordinary punctuation are accepted.
+
+**Formula injection in the export.** An input ID such as `=HYPERLINK(...)` is valid text: the
+spec does not restrict IDs, so the import keeps it. The defense is at the sink: the export writes
+every text that starts with `=`, `+`, `-`, `@`, a tab or a carriage return as a string, exactly
+as it is, so Excel never runs it. The workbook holds values only (spec section 7).
+
+**Fuzz testing.** 40 runs change random cells of the sample to random values (types, huge and
+non-finite numbers, long text, formulas as text, bidi characters, deleted sheets), and 40 runs
+change random bytes of the file. Every run must end in OK or INVALID_INPUT. The byte fuzzing
+found six crashes in the first version of the package check (`zlib.error` and
+`NotImplementedError` from damaged compressed data), now reported as UNREADABLE.
+
+Tests: `tests/test_hostile_files.py`, one test named after each case.
