@@ -27,7 +27,7 @@ ErrorCode = Literal[
     "ALREADY_APPROVED",     # approval refused: the version is not a draft
     "CONFLICT",             # the active schedule changed while approving; nothing was changed
     "SHIFT_STARTED",        # the shift has started or ended; it can no longer be locked or changed (SCRUM-39)
-    "LOCK_VIOLATED",        # approval refused: a repair draft changes a locked shift (SCRUM-39)
+    "LOCK_VIOLATED",        # approval refused: a draft changes a locked shift of the active schedule (SCRUM-39)
     "INTERNAL_ERROR",
 ]
 

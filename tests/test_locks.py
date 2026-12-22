@@ -186,9 +186,25 @@ def test_locked_shift_of_an_absent_employee_may_be_removed(store):
     sched = store.load_schedule(base)
     sched.assignments = [x for x in sched.assignments if (x.employee_id, x.date) != (a.employee_id, a.date)]
     sched.min_shifts_exempt = {a.employee_id}
-    assert locked_shifts_not_kept(store.load_schedule(base), sched) == []
-    sched.min_shifts_exempt = set()
+    assert locked_shifts_not_kept(store.load_schedule(base), sched, {(a.employee_id, a.date)}) == []
     assert "removed" in locked_shifts_not_kept(store.load_schedule(base), sched)[0]
+
+
+def test_an_absence_frees_only_the_locked_shift_of_that_day(store):
+    """The exemption is per (employee, date): an absence on one day does not let a draft drop the
+    same employee's locked shift on another day, even though the employee is exempt from the minimum."""
+    base = store.active_schedule_version()
+    sched = store.load_schedule(base)
+    emp = next(e for e in {x.employee_id for x in sched.assignments}
+               if len([x for x in sched.assignments if x.employee_id == e and x.date > dt.date(2026, 11, 2)]) >= 2)
+    absent_shift, other = [x for x in sched.assignments if x.employee_id == emp and x.date > dt.date(2026, 11, 2)][:2]
+    set_lock(store, emp, absent_shift.date, True)
+    set_lock(store, emp, other.date, True)
+    draft = store.load_schedule(base)
+    draft.assignments = [x for x in draft.assignments if x.employee_id != emp or x.date not in (absent_shift.date, other.date)]
+    draft.min_shifts_exempt = {emp}
+    out = locked_shifts_not_kept(store.load_schedule(base), draft, {(emp, absent_shift.date)})
+    assert out == [f"{emp} on {other.date.isoformat()} ({other.shift_id}) is locked and was removed"]
 
 
 def _save_repair(store, base, schedule) -> str:

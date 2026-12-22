@@ -18,15 +18,32 @@ shift of an employee reported absent, which is removed even if locked (spec sect
 the draft marks that employee as exempt from the minimum.
 
 No draft, initial or repair, may give a shift to an employee on a day they are reported
-absent (SCRUM-40); approving a repair draft that removes an absent shift resolves it.
+absent (SCRUM-40); approving a repair draft that removes an absent shift resolves it. This
+holds for resolved absences too: a reported absence stays true for that day.
+
+Any draft that would replace an active schedule of the same input, initial drafts included,
+must also keep what the week has already fixed (spec section 3: "shifts that have started or
+are completed, and locked shifts, are kept, breaks included"):
+
+  * every shift that has started by now, in the active schedule or in the draft, is the same
+    in both (same template, times and breaks), so an approval never rewrites the past or adds
+    a shift to it (SHIFT_STARTED). The shift of an employee reported absent is the exception:
+    it is removed even after its start time;
+  * every locked shift of the active schedule is kept exactly (LOCK_VIOLATED).
+
+Without this, a new initial draft made after the week started could be approved over a
+repaired schedule and silently undo its absences, locks and past shifts. Such a week is
+changed through a repair draft instead.
 """
 from __future__ import annotations
 
 import datetime as dt
 from dataclasses import dataclass, field
 
+from shiftopt import clock
 from shiftopt.db import Store
 from shiftopt.db.store import StaleState
+from shiftopt.domain import Schedule, fmt_minutes
 from shiftopt.service.absence import absent_shifts_kept
 from shiftopt.validator import validate
 
@@ -51,16 +68,18 @@ class ApprovalOutcome:
     validation_details: list[str] = field(default_factory=list)
 
 
-def locked_shifts_not_kept(active, draft) -> list[str]:
+def locked_shifts_not_kept(active, draft, absent: set[tuple[str, dt.date]] = frozenset()) -> list[str]:
     """Locked shifts of `active` that `draft` does not keep exactly (template, times, breaks).
-    A locked shift of an employee reported absent (exempt in the draft) may be missing."""
+    The one locked shift that may be missing is the one of a reported absence, matched by
+    employee AND date (`absent`): an absence on Wednesday does not free the same employee's
+    locked Thursday shift (spec section 3: "all other locks are kept")."""
     kept = {(a.employee_id, a.date): a for a in draft.assignments}
     out = []
     for a in active.assignments:
         if not a.is_locked:
             continue
         b = kept.get((a.employee_id, a.date))
-        if b is None and a.employee_id in draft.min_shifts_exempt:
+        if b is None and (a.employee_id, a.date) in absent:
             continue
         if b is None or (b.shift_id, b.start, b.end, b.breaks) != (a.shift_id, a.start, a.end, a.breaks):
             out.append(f"{a.employee_id} on {a.date.isoformat()} ({a.shift_id}) is locked and was "
@@ -68,7 +87,37 @@ def locked_shifts_not_kept(active, draft) -> list[str]:
     return out
 
 
-def approve_draft(store: Store, version: str) -> ApprovalOutcome:
+def _shift_key(a) -> tuple:
+    return (a.shift_id, a.start, a.end, tuple(a.breaks))
+
+
+def started_shifts_not_kept(active: Schedule, draft: Schedule, at: dt.datetime,
+                            absent: set[tuple[str, dt.date]] = frozenset()) -> list[str]:
+    """Shifts that have started by `at`, in `active` or in `draft`, and are not the same in both
+    (spec section 3: the past is kept as it is). (employee, date) pairs in `absent` are skipped:
+    the absent employee's shift is removed whenever the repair is approved."""
+    old = {(a.employee_id, a.date): a for a in active.assignments}
+    new = {(a.employee_id, a.date): a for a in draft.assignments}
+    out = []
+    for key in sorted(old.keys() | new.keys(), key=lambda k: (k[1], k[0])):
+        if key in absent:
+            continue
+        a, b = old.get(key), new.get(key)
+        started = [x for x in (a, b) if x is not None and clock.has_started(x.date, x.start, at)]
+        if not started or (a is not None and b is not None and _shift_key(a) == _shift_key(b)):
+            continue
+        s = started[0]
+        when = f"{key[1].isoformat()} {fmt_minutes(s.start)}"
+        if b is None:
+            out.append(f"{key[0]} on {when} ({a.shift_id}) has started and would be removed")
+        elif a is None:
+            out.append(f"{key[0]} on {when} ({b.shift_id}) would be added to a shift that has started")
+        else:
+            out.append(f"{key[0]} on {when} ({a.shift_id}) has started and would be changed")
+    return out
+
+
+def approve_draft(store: Store, version: str, *, now: dt.datetime | None = None) -> ApprovalOutcome:
     version = version.strip().upper()
     info = store.schedule_version_info(version) if version.startswith("SV-") else None
     if info is None:
@@ -90,21 +139,36 @@ def approve_draft(store: Store, version: str) -> ApprovalOutcome:
                               f"{version} was built on {info['base_version']}, but the active schedule is now {now}. "
                               "Approving it would overwrite a newer schedule; create a new draft instead.")
 
-    if info["base_version"] is not None:
-        broken = locked_shifts_not_kept(store.load_schedule(info["base_version"]), store.load_schedule(version))
+    draft = store.load_schedule(version)
+    active_info = store.schedule_version_info(active_schedule) if active_schedule else None
+    if active_info is not None and active_info["input_version"] == info["input_version"]:
+        # The draft would replace a schedule of the same week: keep its past and its locks,
+        # whether the draft is a repair or a new initial schedule (spec section 3).
+        active = store.load_schedule(active_schedule)
+        absent_days = {(a["employee_id"], a["date"])
+                       for a in store.list_absences(input_version=info["input_version"])}
+        at = now or clock.now()
+        past = started_shifts_not_kept(active, draft, at, absent_days)
+        if past:
+            raise ApprovalRefused("SHIFT_STARTED",
+                                  f"{version} would change {len(past)} shift(s) of the active schedule {active_schedule} "
+                                  f"that had already started by {at:%Y-%m-%d %H:%M}; it was not approved. Once the "
+                                  "week has started, the schedule is changed through a repair (report the absence, "
+                                  "then repair the schedule), which keeps the past as it is.", past)
+        broken = locked_shifts_not_kept(active, draft, absent_days)
         if broken:
             raise ApprovalRefused("LOCK_VIOLATED",
-                                  f"{version} changes {len(broken)} locked shift(s) of the active schedule; it was "
-                                  "not approved. Create a new repair draft.", broken)
-    absent = absent_shifts_kept(store, info["input_version"], store.load_schedule(version))
+                                  f"{version} changes {len(broken)} locked shift(s) of the active schedule "
+                                  f"{active_schedule}; it was not approved. Unlock them first, or create a new "
+                                  "repair draft.", broken)
+    absent = absent_shifts_kept(store, info["input_version"], draft)
     if absent:
         raise ApprovalRefused("VALIDATION_FAILED",
                               f"{version} gives a shift to an employee on a day they are reported absent; it "
                               "was not approved. Repair the active schedule instead.", absent)
 
     run = store.get_run(info["run_id"])
-    report = validate(store.load_input(info["input_version"]), store.load_schedule(version),
-                      group_size=run.group_size)
+    report = validate(store.load_input(info["input_version"]), draft, group_size=run.group_size)
     if not report.passed:
         details = [str(v) for v in report.violations[:20]]
         raise ApprovalRefused("VALIDATION_FAILED",

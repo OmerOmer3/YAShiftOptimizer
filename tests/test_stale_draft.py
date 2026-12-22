@@ -15,6 +15,7 @@ import datetime as dt
 
 import pytest
 
+from shiftopt import clock
 from shiftopt.cli import main
 from shiftopt.db import Store
 from shiftopt.db.store import StaleState
@@ -23,6 +24,15 @@ from shiftopt.ingest import import_workbook
 from shiftopt.mcp_server import build_server
 from shiftopt.service import ApprovalRefused, approve_draft, run_initial
 from tests.test_mcp_server import call
+
+
+@pytest.fixture(autouse=True)
+def before_the_week():
+    """These tests choose between drafts before the week starts. By the real clock the sample week
+    (1-6 November 2026) is over, and a draft that rewrites started shifts is refused (approve.py)."""
+    clock.set_now(dt.datetime(2026, 10, 31, 12, 0))
+    yield
+    clock.set_now(None)
 
 
 @pytest.fixture

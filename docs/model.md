@@ -142,6 +142,11 @@ the greedy that spec section 9 asks for stays clear.
 
 ## 6. First measurements
 
+These are the first measurements, kept as they were taken. The current ones are in
+`docs/experiments.md` section 3 (12.12.2026): with a 60 s budget the engine proves the optimum
+of Input_Large_50 (shortage 24, cost 57,900, OPTIMAL in 3 of 3 runs), and the review of
+22.12.2026 reproduced it in 37 s.
+
 Machine: 2 x Intel Xeon @ 2.10 GHz (container), OR-Tools 9.15.6755, 2 workers, seed 0.
 
 | Input | Budget | Status | Shortage (half-hours) | Cost | First feasible | Proven |

@@ -124,9 +124,11 @@ def repair_start(store: Store, *, now: dt.datetime | None = None) -> RepairStart
 
 
 def absent_shifts_kept(store: Store, input_version: str, draft: Schedule) -> list[str]:
-    """Shifts in `draft` on a day its employee is reported absent (OPEN absences of the input)."""
+    """Shifts in `draft` on a day its employee is reported absent: every absence of the input,
+    OPEN or RESOLVED. A resolved absence is still true; only its repair has been approved, so a
+    later draft (such as a new initial schedule) must not give that day back."""
     out = []
-    for ab in store.list_absences(status="OPEN", input_version=input_version):
+    for ab in store.list_absences(input_version=input_version):
         if any(a.employee_id == ab["employee_id"] and a.date == ab["date"] for a in draft.assignments):
             out.append(f"{ab['employee_id']} is reported absent on {ab['date'].isoformat()} ({ab['absence_id']}) "
                        "but has a shift that day")

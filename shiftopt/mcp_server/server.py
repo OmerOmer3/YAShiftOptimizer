@@ -311,8 +311,10 @@ def build_server(store: Store, *, export_dir: str | Path = "exports",
         resolve the manager's words first with resolve_reference (kind 'draft'). Anything else
         ('latest', 'the first one', empty) is refused with INVALID_PARAMETER and the drafts to
         choose from, and nothing changes. The server then checks that the draft's input and base
-        are still current and that the schedule passes the independent checker; otherwise nothing
-        changes and the reason is returned. The previously active schedule is kept in history."""
+        are still current, that it keeps the active schedule's started shifts (SHIFT_STARTED) and
+        locked shifts (LOCK_VIOLATED), that it gives no shift on a reported absence day, and that the
+        schedule passes the independent checker; otherwise nothing changes and the reason is
+        returned. Once the week has started, changes go through report_absence and repair_schedule. The previously active schedule is kept in history."""
         exact = (ref or "").strip().upper()
         if not re.match(r"^(SV|RUN)-\d+$", exact):
             active_in = store.active_input_version()
