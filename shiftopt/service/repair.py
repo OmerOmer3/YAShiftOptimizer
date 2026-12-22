@@ -33,7 +33,7 @@ from shiftopt.validator import validate
 class RepairOutcome:
     start: RepairStart
     run: RunRecord | None
-    mode: str = "SINGLE_REPLACEMENT"   # or REOPTIMIZED
+    mode: str = "SINGLE_REPLACEMENT"   # REOPTIMIZED, or REPLANNED after a staffing buffer
     replacements: list[Replacement] = field(default_factory=list)
     changed_assignments: int | None = None
     moved_breaks: int | None = None
@@ -48,13 +48,18 @@ def run_repair(store: Store, time_budget_s: float, *, workers: int = DEFAULT_WOR
     started_at = dt.datetime.now()
     t0 = time.perf_counter()
     fixed = {(a.employee_id, a.date) for a in start.fixed}
-    result = single_replacement(data, start.schedule.assignments, start.removed, fixed, start.blocked,
-                                start.schedule.min_shifts_exempt, time_budget_s, workers=workers, seed=seed)
-
-    mode = "SINGLE_REPLACEMENT"
-    if result.status == "NO_REPLACEMENT":
+    if start.demand_changed:
+        # A staffing buffer changed the requirement (service/buffer.py): a one-for-one replacement
+        # cannot answer that, so the future shifts are re-planned at once, with the same rules and
+        # objective order as step 3 of the repair (shortage, then changes, then cost).
+        result, mode = None, "REPLANNED"
+    else:
+        result = single_replacement(data, start.schedule.assignments, start.removed, fixed, start.blocked,
+                                    start.schedule.min_shifts_exempt, time_budget_s, workers=workers, seed=seed)
+        mode = "SINGLE_REPLACEMENT"
+    if result is None or result.status == "NO_REPLACEMENT":
         # Step 3 (spec section 3): change future shifts, with the rest of the same budget.
-        mode = "REOPTIMIZED"
+        mode = "REPLANNED" if result is None else "REOPTIMIZED"
         at = start.now or clock.now()
         started = {t.shift_id for t in data.templates.values()
                    if clock.has_started(data.date_for_day(t.day_of_week), t.start, at)}
@@ -63,6 +68,12 @@ def run_repair(store: Store, time_budget_s: float, *, workers: int = DEFAULT_WOR
         result = reoptimize(data, active, fixed, start.blocked, started, start.schedule.min_shifts_exempt,
                             max(time_budget_s - spent, 0.0), workers=workers, seed=seed)
         result.time_budget_seconds = time_budget_s
+        if mode == "REPLANNED" and result.diagnostics:
+            # reoptimize() explains itself as the step after a failed replacement; say what happened here.
+            stages = result.diagnostics[0].partition("(")[2].rstrip(").")
+            result.diagnostics[0] = (f"The staffing requirement changed ({start.input_version}); future shifts "
+                                     "were re-planned for it, keeping started, completed and locked shifts"
+                                     + (f" ({stages})." if stages else "."))
 
     status, reason, diagnostics = result.status, result.termination_reason, list(result.diagnostics)
     passed, violations, schedule = None, [], None
@@ -94,7 +105,14 @@ def run_repair(store: Store, time_budget_s: float, *, workers: int = DEFAULT_WOR
                                stability_proven=result.stability_proven)
     run = store.get_run(run_id)
     base = store.load_schedule(start.base_version)
-    if run.schedule_version and mode == "REOPTIMIZED":
+    if run.schedule_version and mode == "REPLANNED":
+        n = result.changed_assignments
+        message = (f"Re-planned for the new staffing requirement ({start.input_version}). Draft "
+                   f"{run.schedule_version} (base {start.base_version}) changes {n} (employee, date) pair(s) "
+                   f"and moves {result.moved_breaks or 0} break(s) of other shifts (not counted as changes); "
+                   "started, completed and locked shifts are unchanged. Use compare_draft to see shortage and cost "
+                   "before and after. The active schedule is unchanged until the manager approves the draft.")
+    elif run.schedule_version and mode == "REOPTIMIZED":
         n = result.changed_assignments
         message = (f"No single replacement exists, so the future shifts were re-optimized. Repair draft "
                    f"{run.schedule_version} (base {start.base_version}) changes {n} (employee, date) pair(s) "

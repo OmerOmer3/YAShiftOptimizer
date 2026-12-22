@@ -31,7 +31,7 @@ from pydantic import Field
 
 from shiftopt import clock
 from shiftopt.db import Store
-from shiftopt.domain import DAY_NAMES, day_of_week
+from shiftopt.domain import DAY_NAMES, day_of_week, fmt_minutes
 from shiftopt.engine.solver import DEFAULT_SEED, DEFAULT_WORKERS
 from shiftopt.export import ExportError, export_run, resolve_run
 from shiftopt.ingest import import_workbook, read_input
@@ -40,6 +40,7 @@ from shiftopt.mcp_server.models import (
     ApprovalResult,
     AuditEntry,
     AuditResult,
+    BufferResult,
     BreakMoveOut,
     ChangeOut,
     CompareResult,
@@ -49,6 +50,7 @@ from shiftopt.mcp_server.models import (
     EmployeeResult,
     EmployeeShiftOut,
     ExportResult,
+    HourChangeOut,
     ImportResult,
     InputIssueOut,
     LockResult,
@@ -66,6 +68,7 @@ from shiftopt.service import NoActiveInput, run_initial
 from shiftopt.service.approve import ApprovalRefused, approve_draft as approve_service
 from shiftopt.service.compare import compare as compare_service
 from shiftopt.service.absence import AbsenceRefused, report_absence as absence_service
+from shiftopt.service.buffer import BufferRefused, add_staffing_buffer as buffer_service
 from shiftopt.service.locks import LockRefused, set_lock
 from shiftopt.service.repair import run_repair
 from shiftopt.service.queries import get_coverage as coverage_service
@@ -97,6 +100,11 @@ Rules for the assistant:
 - Before asking the manager whether to approve a draft that would replace an active schedule, call compare_draft and
   show what changes (each changed employee and day, moved breaks separately) and the shortage and cost before and
   after.
+- Staffing buffer (decision support): when the manager expects a shortage in some hours (an event, a game, a
+  campaign) and wants more people planned there, call add_staffing_buffer with the day, the hours and the number
+  of extra employees, and the manager's reason. Ask if the hours or the number are not clear. It changes no
+  schedule. Then follow its next_step (create_schedule, or repair_schedule if a schedule is active) and show
+  compare_draft's shortage and cost before and after, so the manager decides whether it is worth the cost.
 - Lock or unlock a shift only when the manager asks to. Locks belong to shifts of the active (approved) schedule
   that have not started; a locked shift is kept as it is by every later repair.
 - An empty value means 'not available', not zero; say so instead of reporting 0.
@@ -169,7 +177,8 @@ def build_server(store: Store, *, export_dir: str | Path = "exports",
                             active_schedule_version=store.active_schedule_version(),
                             run_count=len(runs), latest_run=brief(runs[-1]) if runs else None,
                             open_absences=[f"{a['absence_id']} {a['employee_id']} {a['date'].isoformat()}"
-                                           for a in store.list_absences(status="OPEN")])
+                                           for a in store.list_absences(status="OPEN")],
+                            active_input_changes=_input_changes(store))
 
     @mcp.tool(annotations=WRITES_FILE)
     def export_schedule(ref: str | None = None, file_name: str | None = None) -> ExportResult:
@@ -490,8 +499,9 @@ def build_server(store: Store, *, export_dir: str | Path = "exports",
         """Propose a repair of the active schedule for the reported absences (report_absence first).
         First one available employee takes the same shift, keeping every rule (mode
         SINGLE_REPLACEMENT). If nobody can, the future shifts are re-optimized: least shortage,
-        then fewest changed (employee, date) pairs, then lowest cost (mode REOPTIMIZED). Started,
-        completed and locked shifts never change. The result is checked by the independent checker
+        then fewest changed (employee, date) pairs, then lowest cost (mode REOPTIMIZED). After a
+        staffing buffer (add_staffing_buffer) it re-plans the future shifts for the new requirement
+        in the same order (mode REPLANNED). Started, completed and locked shifts never change. The result is checked by the independent checker
         and saved as a REPAIR draft; the active schedule changes only when the manager approves
         it. If no repair exists, nothing changes and the absence stays open."""
         active = store.active_schedule_version()
@@ -547,7 +557,45 @@ def build_server(store: Store, *, export_dir: str | Path = "exports",
                               cost_before=d.cost_before, cost_after=d.cost_after) for d in c.days],
             min_shifts_exempt=c.min_shifts_exempt, open_absences=c.open_absences, note=c.note or None)
 
+    @mcp.tool(annotations=CREATES)
+    def add_staffing_buffer(
+        day: str,
+        from_hour: Annotated[int, Field(ge=0, le=23, description="First hour, e.g. 18 for 18:00")],
+        to_hour: Annotated[int, Field(ge=1, le=24, description="End hour, not included, e.g. 22 for 'until 22:00'")],
+        extra: Annotated[int, Field(ge=-50, le=50, description="Employees to add per hour (negative: fewer)")],
+        reason: Annotated[str | None, Field(max_length=200, description="The manager's reason, e.g. 'basketball game'")] = None,
+    ) -> BufferResult:
+        """Decision support: plan more (or fewer) employees than the file asks for in some hours of one
+        day, for example +2 on Tuesday 18-22 because a game is expected to cause no-shows. Makes a new
+        input version from the active one with RequiredEmployees changed in those hours only (the file
+        and the earlier version stay as they are) and makes it active. Only hours listed in Demand can
+        change. day: a date or a day name in the planning week. No schedule changes: follow next_step,
+        then show compare_draft (shortage and cost before and after) so the manager can decide."""
+        data = store.load_input()
+        if data is None:
+            return BufferResult.fail("NO_ACTIVE_INPUT", "No input has been imported yet. Import the week's file first.")
+        try:
+            d = resolve_date(data, day)
+            out = buffer_service(store, d, from_hour, to_hour, extra, reason)
+        except Unresolved as e:
+            return BufferResult.fail(e.code, e.message, candidates=e.candidates)
+        except BufferRefused as e:
+            return BufferResult.fail(e.code, e.message, candidates=e.details)
+        return BufferResult(input_version=out.input_version, derived_from=out.derived_from, date=d.isoformat(),
+                            weekday=DAY_NAMES.get(day_of_week(d)),
+                            changes=[HourChangeOut(date=c.date.isoformat(), hour_start=fmt_minutes(c.hour_start),
+                                                   required_before=c.before, required_after=c.after)
+                                     for c in out.changes],
+                            note=out.note, active_schedule_version=out.active_schedule_version,
+                            next_step=out.next_step)
+
     return mcp
+
+
+def _input_changes(store: Store) -> list[str]:
+    """The staffing buffers in the active input version, oldest first (empty for a plain file)."""
+    active = store.active_input_version()
+    return [] if active is None else [v["note"] for v in reversed(store.input_lineage(active)) if v["note"]]
 
 
 def main(argv=None) -> None:

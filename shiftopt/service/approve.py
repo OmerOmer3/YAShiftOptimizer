@@ -21,7 +21,8 @@ No draft, initial or repair, may give a shift to an employee on a day they are r
 absent (SCRUM-40); approving a repair draft that removes an absent shift resolves it. This
 holds for resolved absences too: a reported absence stays true for that day.
 
-Any draft that would replace an active schedule of the same input, initial drafts included,
+Any draft that would replace an active schedule of the same week (the same input, or another
+version of that week's input, such as one made by a staffing buffer), initial drafts included,
 must also keep what the week has already fixed (spec section 3: "shifts that have started or
 are completed, and locked shifts, are kept, breaks included"):
 
@@ -141,12 +142,13 @@ def approve_draft(store: Store, version: str, *, now: dt.datetime | None = None)
 
     draft = store.load_schedule(version)
     active_info = store.schedule_version_info(active_schedule) if active_schedule else None
-    if active_info is not None and active_info["input_version"] == info["input_version"]:
+    week = store.input_version_info(info["input_version"])["week_start"]
+    if active_info is not None and store.input_version_info(active_info["input_version"])["week_start"] == week:
         # The draft would replace a schedule of the same week: keep its past and its locks,
-        # whether the draft is a repair or a new initial schedule (spec section 3).
+        # whether the draft is a repair or a new initial schedule, and whichever input version
+        # of the week it was planned on (spec section 3).
         active = store.load_schedule(active_schedule)
-        absent_days = {(a["employee_id"], a["date"])
-                       for a in store.list_absences(input_version=info["input_version"])}
+        absent_days = {(a["employee_id"], a["date"]) for a in store.list_absences(week_start=week)}
         at = now or clock.now()
         past = started_shifts_not_kept(active, draft, at, absent_days)
         if past:
