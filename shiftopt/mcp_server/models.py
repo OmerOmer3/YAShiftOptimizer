@@ -22,7 +22,7 @@ ErrorCode = Literal[
     "INVALID_INPUT",        # the workbook failed the schema checks (spec section 9)
     "NO_ACTIVE_INPUT",      # nothing has been imported yet
     "BASE_VERSION_STALE",   # approval refused: the draft's base is no longer active (SCRUM-38)
-    "INPUT_VERSION_STALE",  # approval refused: a newer input was imported (SCRUM-38)
+    "INPUT_VERSION_STALE",  # approval refused: a newer input was imported (SCRUM-38); repair: a new file is active
     "VALIDATION_FAILED",    # the independent checker rejected the schedule
     "ALREADY_APPROVED",     # approval refused: the version is not a draft
     "CONFLICT",             # the active schedule changed while approving; nothing was changed
@@ -80,8 +80,29 @@ class SystemStatus(ToolResult):
     open_absences: list[str] = Field(default_factory=list,
                                      description="Reported absences without an approved repair yet "
                                                  "('AB-0001 E003 2026-11-04')")
+    active_input_changes: list[str] = Field(default_factory=list,
+                                            description="Staffing buffers in the active input version, oldest "
+                                                        "first; empty when it is the imported file as it is")
     run_count: int = 0
     latest_run: RunBrief | None = None
+
+
+class HourChangeOut(BaseModel):
+    date: str
+    hour_start: str = Field(description="The hour, e.g. '18:00' for 18:00-19:00 (both half-hours)")
+    required_before: int
+    required_after: int
+
+
+class BufferResult(ToolResult):
+    input_version: str | None = Field(None, description="The new input version, now active")
+    derived_from: str | None = Field(None, description="The input version it was made from")
+    date: str | None = None
+    weekday: str | None = None
+    changes: list[HourChangeOut] = Field(default_factory=list)
+    note: str | None = Field(None, description="What was changed and why, as recorded with the version")
+    active_schedule_version: str | None = Field(None, description="The active schedule of this week, unchanged")
+    next_step: str | None = Field(None, description="What to call next to plan for the new requirement")
 
 
 class ExportResult(ToolResult):
@@ -284,7 +305,8 @@ class ReplacementOut(BaseModel):
 
 class RepairResult(ToolResult):
     run: RunBrief | None = Field(None, description="The repair run")
-    mode: str | None = Field(None, description="SINGLE_REPLACEMENT, or REOPTIMIZED when no single replacement exists")
+    mode: str | None = Field(None, description="SINGLE_REPLACEMENT; REOPTIMIZED when no single replacement exists; "
+                                               "REPLANNED when a staffing buffer changed the requirement")
     changed_assignments: int | None = Field(None, description="Changed (employee, date) pairs in the draft "
                                                               "(break-only moves not counted)")
     replacements: list[ReplacementOut] = Field(default_factory=list, description="SINGLE_REPLACEMENT only")

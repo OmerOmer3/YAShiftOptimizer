@@ -25,7 +25,7 @@ def changed_assignments(base: Schedule, new: Schedule) -> int:
     return diff_schedules(base, new).changed_assignments
 
 
-def _instructions(run, has_schedule: bool) -> list[tuple[str, str]]:
+def _instructions(run, has_schedule: bool, buffers: list[str] | None = None) -> list[tuple[str, str]]:
     rows = [("תוכן", f"ריצה {run.run_id}" + (f", גרסת שיבוץ {run.schedule_version}" if run.schedule_version else "")
              + ". זהו צילום מצב: כל הערכים חושבו בשרת ואין בקובץ נוסחאות.")]
     if has_schedule:
@@ -38,6 +38,9 @@ def _instructions(run, has_schedule: bool) -> list[tuple[str, str]]:
                      "של אותן שעות בקובץ הקלט ומריצים שוב. סדר המטרות של המערכת נשאר: קודם חוסר ואחר כך עלות."))
     else:
         rows.append(("אין שיבוץ", f"מצב {run.status}. גיליונות התוצאה מכילים כותרות בלבד. סיבה: {run.termination_reason}"))
+    if buffers:
+        rows.append(("תוספת כוח אדם", "הדרישה בגרסת קלט זו שונתה מהקובץ המקורי (תמיכה בהחלטות), ולכן "
+                     "RequiredEmployees בגיליון Coverage כולל את התוספת: " + "; ".join(buffers)))
     rows.append(("ערכים ריקים", "מדד שאינו זמין או אינו רלוונטי (למשל מדדי העדפה בצוות זוגי) נשאר ריק ולא אפס."))
     rows.append(("זמני ריצה", "OptimizationSeconds כולל בניית מודל, פתרון ובדיקה עצמאית; לא כולל ייבוא וייצוא."))
     return rows
@@ -85,4 +88,6 @@ def export_run(store: Store, ref: str, path: str | Path) -> Path:
         "TerminationReason": run.termination_reason, "ValidationPassed": run.validation_passed,
     }
     return write_workbook(path, data, schedule, summary=summary, group_size=run.group_size,
-                          instructions=_instructions(run, schedule is not None))
+                          instructions=_instructions(run, schedule is not None,
+                                                     [v["note"] for v in reversed(store.input_lineage(run.input_version))
+                                                      if v["note"]]))

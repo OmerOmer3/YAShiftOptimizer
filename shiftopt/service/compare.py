@@ -157,7 +157,7 @@ def compare(store: Store, ref: str | None = None) -> Comparison:
                                      round(ca.get(d, 0.0), 2)))
 
     open_abs = [f"{a['absence_id']} {a['employee_id']} {a['date'].isoformat()}"
-                for a in store.list_absences(status="OPEN", input_version=info["input_version"])]
+                for a in store.list_absences(status="OPEN", week_start=data.week_start)]
     note = ("" if before_s is not None else "There is no active schedule yet, so there is nothing to compare with; "
             "these are the draft's own numbers.")
     return Comparison(draft=version, draft_status=info["approval_status"], run_type=run.run_type,

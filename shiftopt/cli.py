@@ -13,7 +13,9 @@ so the optimizer can be measured in isolation (spec section 9).
     shiftopt unlock E003 2026-11-04
     shiftopt absence E003 Wednesday          (report a full-day absence; the shift is removed in the repair)
     shiftopt absences                        (reported absences and whether a repair was approved)
-    shiftopt repair --time-budget 30         (propose a repair draft for the open absences)
+    shiftopt repair --time-budget 30         (propose a repair draft for the open absences, or re-plan after a buffer)
+    shiftopt buffer Tuesday 18 22 2 --reason "basketball game"
+                                             (decision support: plan 2 more employees on Tuesday 18:00-22:00)
     shiftopt compare SV-0002                 (what a draft changes, and shortage and cost before and after)
     shiftopt greedy [--compare RUN-0001] [--local-search SECONDS --seed N]
                                              (greedy baseline, optionally improved by local search, next to an engine run)
@@ -39,6 +41,7 @@ from shiftopt.ingest import import_workbook, read_input
 from shiftopt.ingest.schedule_reader import read_schedule
 from shiftopt.service import ApprovalRefused, NoActiveInput, approve_draft, run_initial
 from shiftopt.service.absence import AbsenceRefused, report_absence
+from shiftopt.service.buffer import BufferRefused, add_staffing_buffer
 from shiftopt.service.locks import LockRefused, set_lock
 from shiftopt.service.compare import compare
 from shiftopt.service.repair import run_repair
@@ -305,6 +308,31 @@ def _cmd_absence(a) -> int:
     return 0
 
 
+def _cmd_buffer(a) -> int:
+    store = Store(a.db)
+    data = store.load_input()
+    if data is None:
+        print("REFUSED  NO_ACTIVE_INPUT: no input has been imported yet.")
+        return 1
+    try:
+        out = add_staffing_buffer(store, resolve_date(data, a.date), a.from_hour, a.to_hour, a.extra, a.reason)
+    except Unresolved as e:
+        print(f"REFUSED  {e.code}: {e.message}")
+        if e.candidates:
+            print("  choices: " + ", ".join(e.candidates))
+        return 1
+    except BufferRefused as e:
+        print(f"REFUSED  {e.code}: {e.message}")
+        for d in e.details:
+            print(f"  {d}")
+        return 1
+    print(f"OK  input version {out.input_version} (from {out.derived_from}) is now active: {out.note}")
+    for c in out.changes:
+        print(f"  {c.date.isoformat()} {c.hour_start // 60:02d}:00  RequiredEmployees {c.before} -> {c.after}")
+    print(out.next_step)
+    return 0
+
+
 def _cmd_repair(a) -> int:
     try:
         out = run_repair(Store(a.db), a.time_budget, workers=a.workers, seed=a.seed)
@@ -431,7 +459,15 @@ def main(argv=None) -> int:
     pab.add_argument("date", help="date (2026-11-04) or day name in the planning week")
     pab.set_defaults(fn=_cmd_absence)
 
-    prp = sub.add_parser("repair", help="propose a repair draft for the open absences")
+    pbf = sub.add_parser("buffer", help="decision support: plan more (or fewer) employees in some hours of one day")
+    pbf.add_argument("date", help="date (2026-11-03) or day name in the planning week")
+    pbf.add_argument("from_hour", type=int, help="first hour, e.g. 18")
+    pbf.add_argument("to_hour", type=int, help="end hour, not included, e.g. 22")
+    pbf.add_argument("extra", type=int, help="employees to add per hour (negative: fewer)")
+    pbf.add_argument("--reason", default=None, help="why, recorded with the new input version")
+    pbf.set_defaults(fn=_cmd_buffer)
+
+    prp = sub.add_parser("repair", help="propose a repair draft for the open absences, or re-plan after a buffer")
     prp.add_argument("--time-budget", type=float, default=30, help="seconds shared by all stages (default 30)")
     prp.add_argument("--workers", type=int, default=DEFAULT_WORKERS)
     prp.add_argument("--seed", type=int, default=DEFAULT_SEED)

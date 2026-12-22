@@ -68,6 +68,10 @@ class InputVersionRow(Base):
     week_start: Mapped[dt.date] = mapped_column(Date)
     imported_at: Mapped[dt.datetime] = mapped_column(DateTime)
     is_active: Mapped[bool] = mapped_column(Boolean, default=False)
+    # A version made from another one by a staffing buffer (decision support), not from a file:
+    # the version it came from and what was changed and why. Empty for an imported file.
+    derived_from_id: Mapped[int | None] = mapped_column(ForeignKey("input_versions.id"), nullable=True)
+    note: Mapped[str | None] = mapped_column(Text, nullable=True)
 
 
 class EmployeeRow(Base):
@@ -246,7 +250,8 @@ class RunRecord:
 
 # Columns added after a release, with their SQL type: added to an existing database file on
 # start, so a database created by an earlier version keeps working (SQLite only).
-_ADDED_COLUMNS = {"runs": {"stability_proven": "BOOLEAN"}}
+_ADDED_COLUMNS = {"runs": {"stability_proven": "BOOLEAN"},
+                  "input_versions": {"derived_from_id": "INTEGER", "note": "TEXT"}}
 
 
 class Store:
@@ -271,12 +276,20 @@ class Store:
                         conn.exec_driver_sql(f"ALTER TABLE {table} ADD COLUMN {name} {sql_type}")
 
     # ================================================================ input versions
-    def save_input_version(self, data: InputData) -> str:
-        """Store a validated input and make it the active version, in one transaction."""
+    def save_input_version(self, data: InputData, *, derived_from: str | None = None, note: str | None = None,
+                           expected_active: str | None = None) -> str:
+        """Store a validated input and make it the active version, in one transaction.
+        derived_from and note record a version made by a staffing buffer from another version;
+        with expected_active, raises StaleState("INPUT_VERSION_STALE") if the active input changed."""
         with Session(self.engine) as s, s.begin():
+            if expected_active is not None:
+                cur = s.scalars(select(InputVersionRow).where(InputVersionRow.is_active)).first()
+                if cur is None or _code("IN", cur.id) != expected_active:
+                    raise StaleState("INPUT_VERSION_STALE")
             s.execute(update(InputVersionRow).values(is_active=False))
             iv = InputVersionRow(file_name=data.source_file, schema_version=data.schema_version,
-                                 week_start=data.week_start, imported_at=dt.datetime.now(), is_active=True)
+                                 week_start=data.week_start, imported_at=dt.datetime.now(), is_active=True,
+                                 derived_from_id=None if derived_from is None else _num(derived_from), note=note)
             s.add(iv)
             s.flush()
             for e in data.employees.values():
@@ -298,6 +311,29 @@ class Store:
         with Session(self.engine) as s:
             row = s.scalars(select(InputVersionRow).where(InputVersionRow.is_active)).first()
             return None if row is None else _code("IN", row.id)
+
+    def input_version_info(self, version: str) -> dict | None:
+        """File, week and origin of one input version; derived_from and note are empty for a file."""
+        with Session(self.engine) as s:
+            iv = s.get(InputVersionRow, _num(version))
+            if iv is None:
+                return None
+            return {"input_version": _code("IN", iv.id), "file_name": iv.file_name, "week_start": iv.week_start,
+                    "imported_at": iv.imported_at, "is_active": iv.is_active,
+                    "derived_from": None if iv.derived_from_id is None else _code("IN", iv.derived_from_id),
+                    "note": iv.note}
+
+    def input_lineage(self, version: str) -> list[dict]:
+        """`version` and the versions it was derived from, newest first, ending at an imported file."""
+        out, seen, cur = [], set(), version
+        while cur is not None and cur not in seen:
+            seen.add(cur)
+            info = self.input_version_info(cur)
+            if info is None:
+                break
+            out.append(info)
+            cur = info["derived_from"]
+        return out
 
     def count_input_versions(self) -> int:
         with Session(self.engine) as s:
@@ -459,11 +495,13 @@ class Store:
             now = dt.datetime.now()
             s.execute(update(ScheduleVersionRow).where(ScheduleVersionRow.is_active).values(is_active=False))
             sv.approval_status, sv.is_active, sv.approved_at = "APPROVED", True, now
-            # Absences answered by this schedule: same input, and the absent shift is not in it (SCRUM-40).
+            # Absences answered by this schedule: same week (any input version of it, since a
+            # staffing buffer makes a new version), and the absent shift is not in it (SCRUM-40).
             kept = {(r.employee_id, r.date) for r in s.scalars(
                 select(AssignmentRow).where(AssignmentRow.schedule_version_id == sv.id))}
+            week_ids = select(InputVersionRow.id).where(InputVersionRow.week_start == active_in.week_start)
             for ab in s.scalars(select(AbsenceRow).where(AbsenceRow.status == "OPEN",
-                                                         AbsenceRow.input_version_id == sv.input_version_id)):
+                                                         AbsenceRow.input_version_id.in_(week_ids))):
                 if sv.base_version_id is not None and (ab.employee_id, ab.date) not in kept:
                     ab.status, ab.resolved_by_version_id = "RESOLVED", sv.id
             run = s.get(RunRow, sv.run_id)
@@ -541,14 +579,19 @@ class Store:
                                                   "was_locked": row.is_locked})))
             return _code("AB", ab.id), True
 
-    def list_absences(self, *, status: str | None = None, input_version: str | None = None) -> list[dict]:
-        """Reported absences, oldest first."""
+    def list_absences(self, *, status: str | None = None, input_version: str | None = None,
+                      week_start: dt.date | None = None) -> list[dict]:
+        """Reported absences, oldest first. week_start: those of every input version of that week
+        (an absence stays true when the week's demand is changed by a staffing buffer)."""
         with Session(self.engine) as s:
             q = select(AbsenceRow).order_by(AbsenceRow.id)
             if status:
                 q = q.where(AbsenceRow.status == status)
             if input_version:
                 q = q.where(AbsenceRow.input_version_id == _num(input_version))
+            if week_start is not None:
+                week_ids = select(InputVersionRow.id).where(InputVersionRow.week_start == week_start)
+                q = q.where(AbsenceRow.input_version_id.in_(week_ids))
             return [{"absence_id": _code("AB", r.id), "input_version": _code("IN", r.input_version_id),
                      "reported_on_version": _code("SV", r.reported_on_version_id), "employee_id": r.employee_id,
                      "date": r.date, "shift_id": r.shift_id, "was_locked": r.was_locked, "status": r.status,

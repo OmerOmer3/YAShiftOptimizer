@@ -393,3 +393,37 @@ CP-SAT stop the coverage stage as soon as it reaches the bound. Measured on Larg
 seeds 0-2: the coverage stage still took 11.8-17.2 s (10.0-17.5 s without the constraint), and
 cost was not consistently better (61,670-64,850 against 59,675-65,130). This shows that the coverage stage spends its time *finding* a schedule with
 shortage 24, not proving that 24 is the least. The engine is left unchanged.
+
+## 11. Staffing buffer: decision support (lecturer feedback, 22.12.2026)
+
+The lecturer's example: a basketball game on Tuesday evening will make some employees miss work,
+so the manager wants that shift thickened in advance. `add_staffing_buffer` (chat) and
+`shiftopt buffer` (command line), in `shiftopt/service/buffer.py`:
+
+1. **A new input version, not an edited file.** The active version is copied with RequiredEmployees
+   raised (or lowered) by `extra` in the chosen hours of one day, and the copy becomes the active
+   input. The version records which version it came from and why (`input_versions.derived_from_id`,
+   `note`). Employees, templates and break rules are unchanged; re-importing the file returns to its
+   numbers. Spec section 4 stores every input version, so the buffered requirement is traceable.
+2. **Only listed hours.** An hour that is not in Demand is forbidden for work (spec section 1) and
+   a buffer refuses it, so every template still lies inside the active hours (spec section 6).
+   RequiredEmployees stays a whole number >= 0 (spec section 5).
+3. **Planning for it.** With no schedule of the week active, `create_schedule` plans for the new
+   version as for any input. With a schedule active, `repair_schedule` re-plans the future shifts at
+   once (mode REPLANNED; a one-for-one replacement cannot answer a changed requirement): the
+   re-optimization of section 8 with its rules and order, least shortage, then fewest changes, then
+   least cost, keeping started, completed and locked shifts and every absence of the week. The draft
+   is a REPAIR run on the buffered version with the active schedule as its base.
+4. **The decision.** `compare_draft` measures both schedules against the buffered requirement, so it
+   shows how much shortage the active schedule would have there and what the draft costs. Nothing is
+   active until the manager approves (spec section 4).
+5. **Same week, same protections.** Approval compares any draft with the active schedule of the same
+   week, whichever input version each was planned on: started shifts and locks are kept and no shift
+   is given on a reported absence day (spec section 3). Absences belong to the week, so they carry
+   over to a buffered version and are resolved by its approved repair.
+6. **Output unchanged.** The four data sheets keep their columns. Coverage shows the requirement
+   the schedule was planned for, buffer included, and the Instructions sheet lists the buffers.
+
+A new *file* imported for the same week is different: it may change employees or templates, so a
+repair refuses it (INPUT_VERSION_STALE) and a new schedule is created for it, as before.
+
