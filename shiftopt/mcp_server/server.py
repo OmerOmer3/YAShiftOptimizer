@@ -53,12 +53,15 @@ from shiftopt.mcp_server.models import (
     HourChangeOut,
     ImportResult,
     InputIssueOut,
+    ReasonGroupOut,
     LockResult,
     RepairResult,
     ReplacementOut,
     ResolveResult,
     RunResult,
     ShiftOut,
+    ShortageExplanationResult,
+    SlotExplanationOut,
     SlotOut,
     SystemStatus,
     TotalsOut,
@@ -69,6 +72,7 @@ from shiftopt.service.approve import ApprovalRefused, approve_draft as approve_s
 from shiftopt.service.compare import compare as compare_service
 from shiftopt.service.absence import AbsenceRefused, report_absence as absence_service
 from shiftopt.service.buffer import BufferRefused, add_staffing_buffer as buffer_service
+from shiftopt.service.explain import explain_shortage as explain_service
 from shiftopt.service.locks import LockRefused, set_lock
 from shiftopt.service.repair import run_repair
 from shiftopt.service.queries import get_coverage as coverage_service
@@ -100,6 +104,10 @@ Rules for the assistant:
 - Before asking the manager whether to approve a draft that would replace an active schedule, call compare_draft and
   show what changes (each changed employee and day, moved breaks separately) and the shortage and cost before and
   after.
+- When the manager asks why there is a shortage, or what could be done about it, call explain_shortage and
+  report its groups as they are (who is unavailable, absent, on a break, on another shift, at the weekly limit, or
+  still free). Do not add reasons of your own. Half-hours with templates_covering 0 cannot be covered by any shift
+  template of the input.
 - Staffing buffer (decision support): when the manager expects a shortage in some hours (an event, a game, a
   campaign) and wants more people planned there, call add_staffing_buffer with the day, the hours and the number
   of extra employees, and the manager's reason. Ask if the hours or the number are not clear. It changes no
@@ -588,6 +596,30 @@ def build_server(store: Store, *, export_dir: str | Path = "exports",
                                      for c in out.changes],
                             note=out.note, active_schedule_version=out.active_schedule_version,
                             next_step=out.next_step)
+
+    @mcp.tool(annotations=READ_ONLY)
+    def explain_shortage(ref: str | None = None, day: str | None = None) -> ShortageExplanationResult:
+        """Why each understaffed half-hour is short: every employee not working then, grouped by the
+        reason (UNAVAILABLE, ABSENT, ON_BREAK, OTHER_SHIFT, WEEKLY_LIMIT, FREE), and how many shift
+        templates cover it. Use it for 'why is there a shortage on Tuesday?' or 'can anyone else
+        come?'. Computed by the server from the input and the schedule; changes nothing. ref: a
+        schedule version or run; empty means the active schedule, or the only draft if nothing is
+        active (AMBIGUOUS if several: ask which). day: a date or a day name, optional."""
+        try:
+            info, r = explain_service(store, ref, day)
+        except Unresolved as e:
+            return ShortageExplanationResult.fail(e.code, e.message, candidates=e.candidates)
+        return ShortageExplanationResult(
+            schedule_version=info["schedule_version"], approval_status=info["approval_status"],
+            total_shortage_slots=r.total_shortage_slots, free_employees_total=r.free_employees_total,
+            explained=[SlotExplanationOut(date=x.date.isoformat(), weekday=DAY_NAMES.get(day_of_week(x.date)),
+                                          slot_start=x.slot_start, slot_end=x.slot_end, required=x.required,
+                                          assigned=x.assigned, shortage=x.shortage,
+                                          templates_covering=x.templates_covering,
+                                          groups=[ReasonGroupOut(reason=g.reason, count=g.count,
+                                                                 employees=g.employees, templates=g.templates)
+                                                  for g in x.groups])
+                       for x in r.explained])
 
     return mcp
 

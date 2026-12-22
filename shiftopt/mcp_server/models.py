@@ -87,6 +87,38 @@ class SystemStatus(ToolResult):
     latest_run: RunBrief | None = None
 
 
+class ReasonGroupOut(BaseModel):
+    reason: str = Field(description="UNAVAILABLE (declared day off), ABSENT (reported absence), ON_BREAK, "
+                                    "OTHER_SHIFT (works another shift that day), WEEKLY_LIMIT (5 shifts or 40 "
+                                    "paid hours reached), FREE (could still take a shift that covers it)")
+    count: int = Field(description="Employees in this group (complete)")
+    employees: list[str] = Field(default_factory=list, description="Up to 8 of them, 'E003 (name)'")
+    templates: list[str] = Field(default_factory=list, description="FREE only: templates that could be added")
+
+
+class SlotExplanationOut(BaseModel):
+    date: str
+    weekday: str
+    slot_start: str
+    slot_end: str
+    required: int
+    assigned: int
+    shortage: int
+    templates_covering: int = Field(description="Shift templates of that day that cover this half-hour; 0 means "
+                                                "no template can cover it")
+    groups: list[ReasonGroupOut]
+
+
+class ShortageExplanationResult(ToolResult):
+    schedule_version: str | None = None
+    approval_status: str | None = None
+    total_shortage_slots: int | None = None
+    explained: list[SlotExplanationOut] = Field(default_factory=list,
+                                                description="Every understaffed half-hour (of `day` if given)")
+    free_employees_total: int | None = Field(None, description="FREE over all explained half-hours; 0 means no "
+                                                               "employee could still be added there")
+
+
 class HourChangeOut(BaseModel):
     date: str
     hour_start: str = Field(description="The hour, e.g. '18:00' for 18:00-19:00 (both half-hours)")
