@@ -33,6 +33,7 @@ from tests.test_mcp_server import call
 
 MONDAY_7AM = dt.datetime(2026, 11, 2, 7, 0)
 WEDNESDAY = dt.date(2026, 11, 4)
+SATURDAY_BEFORE = dt.datetime(2026, 10, 31, 12, 0)
 
 
 @pytest.fixture(autouse=True)
@@ -209,10 +210,10 @@ def test_initial_draft_does_not_resolve_an_absence(store):
     other = run_initial(store, 10, workers=2, seed=1).run.schedule_version
     if absent_shifts_kept(store, store.active_input_version(), store.load_schedule(other)):
         with pytest.raises(ApprovalRefused) as ei:                  # it plans the absent employee that day
-            approve_draft(store, other)
+            approve_draft(store, other, now=SATURDAY_BEFORE)        # (before the week: no shift has started)
         assert ei.value.code == "VALIDATION_FAILED"
     else:
-        approve_draft(store, other)
+        approve_draft(store, other, now=SATURDAY_BEFORE)
     assert store.list_absences()[0]["status"] == "OPEN"             # only a repair resolves it
 
 
