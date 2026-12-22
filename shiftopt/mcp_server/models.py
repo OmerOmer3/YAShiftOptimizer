@@ -112,6 +112,10 @@ class SlotExplanationOut(BaseModel):
 class ShortageExplanationResult(ToolResult):
     schedule_version: str | None = None
     approval_status: str | None = None
+    requirement_version: str | None = Field(None, description="The input version whose RequiredEmployees the "
+                                                              "numbers are measured against")
+    requirement_note: str | None = Field(None, description="Set when that is not the requirement the schedule was "
+                                                           "planned for (after a staffing buffer): tell the manager")
     total_shortage_slots: int | None = None
     explained: list[SlotExplanationOut] = Field(default_factory=list,
                                                 description="Every understaffed half-hour (of `day` if given)")
@@ -255,6 +259,10 @@ class CoverageResult(ToolResult):
     schedule_version: str | None = None
     approval_status: str | None = None
     is_active: bool | None = None
+    requirement_version: str | None = Field(None, description="The input version whose RequiredEmployees the "
+                                                              "numbers are measured against")
+    requirement_note: str | None = Field(None, description="Set when that is not the requirement the schedule was "
+                                                           "planned for (after a staffing buffer): tell the manager")
     total_shortage_slots: int | None = Field(None, description="Missing employee half-hours over the week")
     total_shortage_hours: float | None = Field(None, description="total_shortage_slots / 2")
     total_surplus_slots: int | None = None

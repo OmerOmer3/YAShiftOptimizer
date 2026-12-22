@@ -423,6 +423,12 @@ so the manager wants that shift thickened in advance. `add_staffing_buffer` (cha
    over to a buffered version and are resolved by its approved repair.
 6. **Output unchanged.** The four data sheets keep their columns. Coverage shows the requirement
    the schedule was planned for, buffer included, and the Instructions sheet lists the buffers.
+7. **Questions use the current requirement.** After a buffer, `get_coverage` and `explain_shortage`
+   measure a schedule against the current (buffered) requirement when it was derived from the
+   schedule's input, and say so (`requirement_note`): "where will I be short on Tuesday?" is about
+   the new need. The stored run totals and the Excel export keep the requirement the schedule was
+   planned for, because the export reflects one result version and its Coverage must add up to the
+   run's TotalShortageSlots (spec section 7).
 
 A new *file* imported for the same week is different: it may change employees or templates, so a
 repair refuses it (INPUT_VERSION_STALE) and a new schedule is created for it, as before.

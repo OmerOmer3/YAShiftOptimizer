@@ -37,7 +37,7 @@ from shiftopt.domain import (
     ShiftTemplate,
     day_of_week,
 )
-from shiftopt.service.queries import hhmm, target_version
+from shiftopt.service.queries import hhmm, requirement_for, target_version
 from shiftopt.service.resolve import resolve_date
 from shiftopt.validator.metrics import compute_metrics
 
@@ -143,10 +143,13 @@ def explain(data: InputData, schedule: Schedule, absences: set[tuple[str, dt.dat
 
 
 def explain_shortage(store, ref: str | None = None, day_text: str | None = None) -> tuple[dict, ShortageExplanation]:
-    """The named schedule version, else the active one, else the only draft (as get_coverage)."""
+    """The named schedule version, else the active one, else the only draft (as get_coverage),
+    measured against the current requirement after a staffing buffer (queries.requirement_for)."""
     version = target_version(store, ref)
     info = store.schedule_version_info(version)
-    data = store.load_input(info["input_version"])
+    req_version, note = requirement_for(store, info)          # the current requirement after a buffer
+    info = {**info, "requirement_version": req_version, "requirement_note": note}
+    data = store.load_input(req_version)
     day = resolve_date(data, day_text) if day_text else None
     run = store.get_run(info["run_id"])
     absences = {(a["employee_id"], a["date"]) for a in store.list_absences(week_start=data.week_start)}
