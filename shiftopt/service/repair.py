@@ -71,7 +71,7 @@ def run_repair(store: Store, time_budget_s: float, *, workers: int = DEFAULT_WOR
         passed = report.passed
         engine = (result.total_shortage_slots, round(result.total_cost or 0, 2))
         checker = (report.metrics.total_shortage_slots, round(report.metrics.total_cost, 2))
-        broken = locked_shifts_not_kept(store.load_schedule(start.base_version), result.schedule)
+        broken = locked_shifts_not_kept(store.load_schedule(start.base_version), result.schedule, start.blocked)
         if passed and engine != checker:
             status, reason = "ERROR", "METRICS_MISMATCH"
             diagnostics.append(f"Engine totals (shortage {engine[0]}, cost {engine[1]:,.2f}) differ from the "

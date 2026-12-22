@@ -68,16 +68,18 @@ class ApprovalOutcome:
     validation_details: list[str] = field(default_factory=list)
 
 
-def locked_shifts_not_kept(active, draft) -> list[str]:
+def locked_shifts_not_kept(active, draft, absent: set[tuple[str, dt.date]] = frozenset()) -> list[str]:
     """Locked shifts of `active` that `draft` does not keep exactly (template, times, breaks).
-    A locked shift of an employee reported absent (exempt in the draft) may be missing."""
+    The one locked shift that may be missing is the one of a reported absence, matched by
+    employee AND date (`absent`): an absence on Wednesday does not free the same employee's
+    locked Thursday shift (spec section 3: "all other locks are kept")."""
     kept = {(a.employee_id, a.date): a for a in draft.assignments}
     out = []
     for a in active.assignments:
         if not a.is_locked:
             continue
         b = kept.get((a.employee_id, a.date))
-        if b is None and a.employee_id in draft.min_shifts_exempt:
+        if b is None and (a.employee_id, a.date) in absent:
             continue
         if b is None or (b.shift_id, b.start, b.end, b.breaks) != (a.shift_id, a.start, a.end, a.breaks):
             out.append(f"{a.employee_id} on {a.date.isoformat()} ({a.shift_id}) is locked and was "
@@ -153,7 +155,7 @@ def approve_draft(store: Store, version: str, *, now: dt.datetime | None = None)
                                   f"that had already started by {at:%Y-%m-%d %H:%M}; it was not approved. Once the "
                                   "week has started, the schedule is changed through a repair (report the absence, "
                                   "then repair the schedule), which keeps the past as it is.", past)
-        broken = locked_shifts_not_kept(active, draft)
+        broken = locked_shifts_not_kept(active, draft, absent_days)
         if broken:
             raise ApprovalRefused("LOCK_VIOLATED",
                                   f"{version} changes {len(broken)} locked shift(s) of the active schedule "
