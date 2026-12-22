@@ -9,6 +9,10 @@ building counts too (spec section 9). If stage 1 runs out of time before proving
 optimum, stage 2 still runs, bounded by the best shortage found, and the result is
 marked FEASIBLE with CoverageOptimalityProven = False (spec section 2, last paragraph).
 
+When the caller already holds a valid schedule whose shortage equals a proven lower bound,
+coverage is proven before CP-SAT starts, so stage 1 is skipped and the budget goes to cost
+(solve's proven_shortage and start; docs/model.md section 5.2).
+
 Statuses (spec section 9):
   OPTIMAL            valid schedule, both objectives proven
   FEASIBLE           valid schedule, not every objective proven
@@ -129,7 +133,21 @@ def _shortage_of(sm: ScheduleModel, solver: cp_model.CpSolver) -> int:
 
 
 def solve(data: InputData, time_budget_s: float, *, workers: int = DEFAULT_WORKERS, seed: int = DEFAULT_SEED,
-          min_shifts_exempt: frozenset[str] = frozenset()) -> SolveResult:
+          min_shifts_exempt: frozenset[str] = frozenset(), proven_shortage: int | None = None,
+          start: Schedule | None = None) -> SolveResult:
+    """Stage 1 (coverage), then stage 2 (cost), in one shared budget.
+
+    proven_shortage / start: a valid schedule `start` whose shortage already equals a proven
+    lower bound `proven_shortage` (the flow bound, docs/model.md section 10.2). Then coverage
+    is already proven optimal, so stage 1 has nothing left to find or prove: it is skipped and
+    the whole budget goes to the cost stage, which keeps shortage <= proven_shortage and
+    starts from `start` (docs/model.md section 5.2). Running stage 1 anyway could only
+    re-prove that value, and on dense inputs it used the whole budget, so cost was never
+    optimized. The order of the objectives is unchanged (spec section 2). The caller must pass
+    a value that is proven; solve_initial does. In this mode the result has a schedule only if
+    CP-SAT found one; the caller keeps `start` otherwise."""
+    if (proven_shortage is None) != (start is None):
+        raise ValueError("proven_shortage and start go together")
     t0 = time.perf_counter()
     info = solver_info(workers, seed)
     elapsed = lambda: time.perf_counter() - t0  # noqa: E731
@@ -150,6 +168,8 @@ def solve(data: InputData, time_budget_s: float, *, workers: int = DEFAULT_WORKE
     except Exception as e:  # a bug, not a statement about the week
         return finish(status="ERROR", termination_reason=f"MODEL_BUILD_FAILED: {e}")
     size = sm.size()
+    if proven_shortage is not None:
+        return _cost_stage_only(sm, proven_shortage, start, remaining, elapsed, workers, seed, finish, size, t0)
 
     # ---- stage 1: coverage
     sm.model.Minimize(sm.total_shortage)
@@ -218,6 +238,52 @@ def solve(data: InputData, time_budget_s: float, *, workers: int = DEFAULT_WORKE
     return finish(status=status, schedule=best_schedule, first_feasible_seconds=first,
                   total_shortage_slots=reported_shortage, total_cost=best_cost_units / 100,
                   coverage_proven=coverage_proven, cost_proven=cost_proven, termination_reason=reason,
+                  stages=stages, model_size=size)
+
+
+COVERAGE_SKIPPED = "SKIPPED_PROVEN_BY_LOWER_BOUND"
+COST_STAGE_INFEASIBLE = "COST_STAGE_INFEASIBLE_UNDER_PROVEN_SHORTAGE"
+
+
+def _cost_stage_only(sm: ScheduleModel, proven_shortage: int, start: Schedule, remaining, elapsed, workers: int,
+                     seed: int, finish, size: dict, t0: float) -> SolveResult:
+    """Stage 2 alone, when coverage is already proven (see solve). Never INFEASIBLE: the extra
+    constraint comes from outside the model, and `start` satisfies it, so a CP-SAT proof that
+    no schedule does is a bug (ERROR, COST_STAGE_INFEASIBLE), not a statement about the week."""
+    rep1 = StageReport("coverage", COVERAGE_SKIPPED, float(proven_shortage), float(proven_shortage), True, 0.0)
+    if remaining() < MIN_STAGE_SECONDS:
+        return finish(status="NO_SOLUTION_FOUND", termination_reason="TIME_LIMIT_NO_SOLUTION", stages=[rep1],
+                      model_size=size)
+    sm.model.Add(sm.total_shortage <= proven_shortage)
+    sm.hint_schedule(start)
+    sm.model.Minimize(sm.total_cost_units)
+    s2 = _new_solver(remaining(), workers, seed)
+    cb = _FirstSolution(t0)
+    st2_start = elapsed()
+    st2 = s2.Solve(sm.model, cb)
+    found = st2 in (cp_model.OPTIMAL, cp_model.FEASIBLE)
+    rep2 = StageReport("cost", s2.StatusName(st2), s2.ObjectiveValue() / 100 if found else None,
+                       s2.BestObjectiveBound() / 100 if found else None, st2 == cp_model.OPTIMAL,
+                       elapsed() - st2_start)
+    stages = [rep1, rep2]
+    if st2 == cp_model.INFEASIBLE:
+        return finish(status="ERROR", termination_reason=COST_STAGE_INFEASIBLE,
+                      stages=stages, model_size=size,
+                      diagnostics=[(f"CP-SAT found no schedule with shortage <= {proven_shortage}, although the "
+                                    "starting schedule has it.")])
+    if st2 == cp_model.MODEL_INVALID:
+        return finish(status="ERROR", termination_reason="MODEL_INVALID", stages=stages, model_size=size)
+    if not found:
+        return finish(status="NO_SOLUTION_FOUND", termination_reason="TIME_LIMIT_NO_SOLUTION", stages=stages,
+                      model_size=size)
+    cost_proven = st2 == cp_model.OPTIMAL
+    return finish(status="OPTIMAL" if cost_proven else "FEASIBLE", schedule=sm.extract(s2),
+                  first_feasible_seconds=cb.first if cb.first is not None else elapsed(),
+                  # Totals are reported from the solution that is returned (SCRUM-106).
+                  total_shortage_slots=_shortage_of(sm, s2), total_cost=round(s2.ObjectiveValue()) / 100,
+                  coverage_proven=True, cost_proven=cost_proven,
+                  termination_reason=("ALL_OBJECTIVES_PROVEN (coverage by the flow lower bound)" if cost_proven
+                                      else "TIME_LIMIT_COST_NOT_PROVEN (cost stage: FEASIBLE)"),
                   stages=stages, model_size=size)
 
 

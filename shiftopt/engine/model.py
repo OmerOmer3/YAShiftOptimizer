@@ -161,6 +161,17 @@ class ScheduleModel:
         for v in list(self.x.values()) + list(self.b.values()):
             self.model.AddHint(v, solver.Value(v))
 
+    def hint_schedule(self, schedule: Schedule) -> None:
+        """Start the search from a known valid schedule (the greedy's): every shift and break
+        variable is hinted, so the hint is a complete solution of the hard rules."""
+        self.model.ClearHints()
+        on = {(a.employee_id, a.shift_id) for a in schedule.assignments}
+        breaks = {(a.employee_id, a.shift_id, b.start) for a in schedule.assignments for b in a.breaks}
+        for key, v in self.x.items():
+            self.model.AddHint(v, int(key in on))
+        for key, v in self.b.items():
+            self.model.AddHint(v, int(key in breaks))
+
     def extract(self, solver: cp_model.CpSolver) -> Schedule:
         d = self.data
         breaks_of = defaultdict(list)

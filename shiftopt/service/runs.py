@@ -19,7 +19,14 @@ from shiftopt.baseline import greedy_schedule
 from shiftopt.bounds import shortage_lower_bound
 from shiftopt.db.store import RunRecord, Store
 from shiftopt.engine import solve
-from shiftopt.engine.solver import DEFAULT_SEED, DEFAULT_WORKERS, MIN_STAGE_SECONDS, SolveResult, solver_info
+from shiftopt.engine.solver import (
+    COST_STAGE_INFEASIBLE,
+    DEFAULT_SEED,
+    DEFAULT_WORKERS,
+    MIN_STAGE_SECONDS,
+    SolveResult,
+    solver_info,
+)
 from shiftopt.validator import validate
 
 GROUP_SIZE = 2  # pair team: no preference objective (spec, "scope" table)
@@ -39,9 +46,19 @@ def solve_initial(data, time_budget_s: float, *, workers: int = DEFAULT_WORKERS,
     proven lower bound: CP-SAT's proven optimum, or the flow bound (docs/model.md section 10).
     Cost is proven only when CP-SAT proved it for that schedule.
 
+    When the greedy's shortage already equals the flow bound, its coverage is proven optimal,
+    so CP-SAT skips the coverage stage and spends the rest of the budget on cost, starting from
+    the greedy's schedule (docs/model.md section 5.2). Shortage still comes first (spec
+    section 2): the cost stage keeps shortage at that proven minimum.
+
     fallback=False gives CP-SAT alone, for the experiment report."""
     t0 = time.perf_counter()
     g = greedy_schedule(data, deadline=t0 + time_budget_s) if fallback else None
+    has_greedy = g is not None and g.status == "FEASIBLE"
+    # The bound is computed inside the budget (spec section 9: the measurement includes all of
+    # the computation); it takes about a millisecond (docs/model.md section 10.2).
+    lb = shortage_lower_bound(data).total if has_greedy else None
+    skip_coverage = has_greedy and g.total_shortage_slots == lb
     greedy_done = time.perf_counter() - t0
     left = time_budget_s - greedy_done
     if fallback and left < MIN_STAGE_SECONDS:
@@ -51,13 +68,18 @@ def solve_initial(data, time_budget_s: float, *, workers: int = DEFAULT_WORKERS,
                         total_cost=None, coverage_proven=None, cost_proven=None,
                         termination_reason="TIME_LIMIT_NO_TIME_LEFT_FOR_CP_SAT",
                         solver_info=solver_info(workers, seed))
+    elif skip_coverage:
+        r = solve(data, max(left, 0.0), workers=workers, seed=seed, proven_shortage=lb, start=g.schedule)
     else:
         r = solve(data, max(left, 0.0), workers=workers, seed=seed)
     total = time.perf_counter() - t0
     # CP-SAT's times are measured from its own start; shift them to the start of this run.
     r = replace(r, time_budget_seconds=time_budget_s, optimization_seconds=total,
                 first_feasible_seconds=None if r.first_feasible_seconds is None else r.first_feasible_seconds + greedy_done)
-    has_greedy = g is not None and g.status == "FEASIBLE"
+    if skip_coverage and r.stages:
+        r.diagnostics.append(f"Coverage proven by the flow lower bound: the greedy's shortage ({lb}) equals it, so "
+                             "CP-SAT skipped the coverage stage and spent the budget on cost, starting from the "
+                             "greedy's schedule (docs/model.md section 5.2).")
     if not has_greedy:
         if g is not None and g.status == "ERROR":
             r.diagnostics.append("The greedy's schedule failed the independent checker and was not used.")
@@ -67,6 +89,10 @@ def solve_initial(data, time_budget_s: float, *, workers: int = DEFAULT_WORKERS,
         return replace(r, status="ERROR", termination_reason="INFEASIBLE_BUT_GREEDY_FOUND_A_SCHEDULE",
                        diagnostics=r.diagnostics + ["CP-SAT reported INFEASIBLE although the greedy found a "
                                                     "valid schedule."])
+    if r.termination_reason == COST_STAGE_INFEASIBLE:
+        # The same contradiction: the greedy's checked schedule has the bound's shortage. Report
+        # the bug as it is (ERROR, no draft) rather than hide it behind the greedy's schedule.
+        return r
     if r.schedule is not None:
         # Compare by what the independent checker confirms, never by the engine's own totals.
         # A schedule or totals the checker does not confirm is an engine bug: return CP-SAT's
@@ -81,7 +107,6 @@ def solve_initial(data, time_budget_s: float, *, workers: int = DEFAULT_WORKERS,
         return _with_flow_bound(data, replace(r, first_feasible_seconds=first))
     # The greedy's schedule is better, or CP-SAT has none (time ran out, or a technical fault).
     proven_short = r.total_shortage_slots if r.coverage_proven else None
-    lb = shortage_lower_bound(data).total
     coverage_proven = g.total_shortage_slots in (proven_short, lb)
     why = ("CP-SAT found no schedule in the remaining time" if r.schedule is None
            else f"its schedule is better than CP-SAT's ({r.total_shortage_slots} / {r.total_cost:,.2f})")

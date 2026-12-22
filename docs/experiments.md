@@ -139,9 +139,12 @@ shifts were fixed. No baseline method repairs, so there is nothing to compare it
    different hours per day, missing hours and zero demand, and templates starting on whole and
    half hours. Budget 20 s, seed 0:
    * all 20 files imported as OK;
-   * the 15 files with four or more activity days ended **OPTIMAL**, in 1.4-7.8 s; the first
-     valid schedule came within 0.24 s; every schedule passed the independent checker, and its
+   * the 15 files with four or more activity days ended **OPTIMAL**, in 0.8-5.3 s; the first
+     valid schedule came within 0.19 s; every schedule passed the independent checker, and its
      shortage equals the flow lower bound;
+   * on all 15 the greedy's shortage already equals the flow lower bound, so CP-SAT skips the
+     coverage stage and spends the budget on cost (docs/model.md section 5.2). Before that
+     change the same 15 runs took 1.4-7.8 s (median 3.0 s, now 1.8 s), with the same totals;
    * the 5 files with three activity days ended **INFEASIBLE** with a proof in under 0.25 s.
      They are valid input, not INVALID_INPUT, exactly the case of spec section 6.
 
@@ -155,4 +158,7 @@ shifts were fixed. No baseline method repairs, so there is nothing to compare it
 * The evaluation file is unknown (up to 50 employees, spec section 9). Large_50 is the closest
   sample, and finding 9 covers 20 generated files that differ from the samples.
 * An earlier idea, giving the baseline schedule to CP-SAT as a starting hint, is measured and
-  rejected in docs/model.md section 9.2 (SCRUM-134).
+  rejected in docs/model.md section 9.2 (SCRUM-134). The greedy's schedule is used as a start
+  only when its coverage is already proven, and the coverage stage is skipped
+  (docs/model.md section 5.2); that does not apply to the course files, so findings 1-7 are
+  unchanged.
