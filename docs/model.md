@@ -60,6 +60,9 @@ Google OR-Tools CP-SAT, solved lexicographically in two stages on the same model
    minimize `sum c(t) x[e, t]`. Costs are multiplied by 100 so the objective is an exact
    integer (costs have at most two decimals).
 
+When the greedy's shortage already equals a proven lower bound, stage 1 is skipped and the
+budget goes to stage 2 (section 5.2).
+
 No weighted sum is used, so a cost saving can never buy shortage (spec section 2). The
 alternative `M * shortage + cost` was rejected (Jira SCRUM-74): it is only correct if M is
 large enough for every input, and it yields one proof flag instead of two.
@@ -139,6 +142,51 @@ too, and the run is OPTIMAL.
 start of the run. Only CP-SAT can prove infeasibility. The repair runs are unchanged.
 `fallback=False` gives CP-SAT alone; the experiment report shows both, so the comparison with
 the greedy that spec section 9 asks for stays clear.
+
+### 5.2 Skipping the coverage stage when coverage is already proven
+
+After the greedy, the run computes the flow lower bound (section 10.2, about 1 ms, inside the
+budget). If the greedy's shortage **equals the bound**, no valid schedule can have less, so the
+greedy's coverage is already optimal and proven. CP-SAT's coverage stage would only find and
+re-prove that value. The run then skips it:
+
+1. CP-SAT gets the cost stage alone: the constraint `sum short[d, s] <= bound` (the proven
+   minimum) and the objective "minimize cost";
+2. it starts from the greedy's schedule: every shift and break variable is hinted
+   (`ScheduleModel.hint_schedule`), a complete valid solution;
+3. the rest is as in section 5.1: the better of the two valid schedules is returned, checked by
+   the independent checker.
+
+**Why.** On dense inputs (many templates, enough staff) the coverage stage could take the whole
+budget, so cost was never optimized. A test input with 50 employees and a template every half
+hour (378 templates), 60 s: before, the greedy's schedule was returned (shortage 0, cost
+58,797.61), because CP-SAT was still proving that shortage 0 is the least; after, shortage 0 and
+cost 53,952.40 in the same 60 s. The optimum, computed separately with another MILP solver
+(HiGHS), is 46,274.48, so the cost is still not proven there, and the run says so.
+
+**The objective order is unchanged** (spec section 2): shortage is fixed at its proven minimum
+before cost is touched, and cost can never buy shortage. The same cases from both sides:
+
+| Situation | Status | Flags |
+| --- | --- | --- |
+| cost stage proven | OPTIMAL, `ALL_OBJECTIVES_PROVEN (coverage by the flow lower bound)` | both proven |
+| cost stage stopped by the time budget | FEASIBLE, `TIME_LIMIT_COST_NOT_PROVEN (cost stage: FEASIBLE)` | coverage proven, cost not |
+| CP-SAT found nothing better in the time left | FEASIBLE, `GREEDY_SCHEDULE_RETURNED (CP-SAT: ...)` | coverage proven, cost not |
+| CP-SAT proves that no schedule meets the bound | ERROR, `COST_STAGE_INFEASIBLE_UNDER_PROVEN_SHORTAGE`, no draft | the greedy's checked schedule meets it, so this is a bug, never reported as INFEASIBLE (as `INFEASIBLE_BUT_GREEDY_FOUND_A_SCHEDULE` in section 5.1) |
+
+The stage list in the result keeps the coverage stage with status
+`SKIPPED_PROVEN_BY_LOWER_BOUND`, and the diagnostics say that it was skipped.
+
+**Where it applies.** Not on the course files: on Input_Small_10 the greedy leaves 1 half-hour
+against a bound of 0, and on Input_Large_50 31 against 24, so the coverage stage runs as before
+and their results are unchanged. On all 15 feasible generated inputs of the experiment report
+(finding 9) the greedy reaches the bound: the totals are the same proven optima, and the runs
+take 0.8-5.3 s instead of 1.4-7.8 s. `fallback=False` (CP-SAT alone, for the experiment report)
+never skips, since it has no greedy to start from. The repair runs are unchanged.
+
+This is not the rejected idea of section 9.2. There the hint was meant to reach the first valid
+schedule sooner, with the coverage stage still running; here the coverage stage is not needed
+at all, because its result is already proven.
 
 ## 6. First measurements
 
@@ -315,7 +363,8 @@ There was no measurable gain in time to the first valid schedule, and with the t
 the hint it is slower. On Large_50 the cost after 30 s was 0.6-1.3% lower with the greedy hint
 (58,315 to 57,985 and 58,675 to 57,930), but two seeds are not enough to rely on, and shortage
 was the same. The engine is left unchanged. The cost effect is a candidate for the experiment
-report, with more seeds.
+report, with more seeds. (A different case, where the hint does help, is section 5.2: there the
+coverage stage is skipped because its result is already proven.)
 
 The full comparison, with the same time budget for every method, is the experiment report
 (SCRUM-46).
