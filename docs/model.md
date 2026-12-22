@@ -427,3 +427,19 @@ so the manager wants that shift thickened in advance. `add_staffing_buffer` (cha
 A new *file* imported for the same week is different: it may change employees or templates, so a
 repair refuses it (INPUT_VERSION_STALE) and a new schedule is created for it, as before.
 
+## 12. Explaining shortage, and the export's highlighting (review of 22.12.2026)
+
+`explain_shortage` (`shiftopt/service/explain.py`) answers "why is this half-hour short?" from the
+input, the schedule and the recorded absences, on the server (spec section 4). Every employee not
+active in the half-hour falls in one group: UNAVAILABLE, ABSENT, ON_BREAK, OTHER_SHIFT,
+WEEKLY_LIMIT (5 shifts, or 40 paid hours with any covering template) or FREE (could take a template
+that covers it, with its breaks placed elsewhere under the break rules). The groups and the
+employees working add up to all employees. When coverage is proven optimal FREE is empty, since
+such a shift would lower the shortage. On Input_Large_50 the explanation shows why 24 half-hours
+are short: at the short half-hours every employee who is available that day is already working.
+
+The export colours every Coverage row with a shortage light red and the surplus cell light green,
+and puts a filter on the headers of the three data tables. These are cell formats written by the
+server from the values, not conditional-formatting rules or formulas, so the sheets hold values
+only and keep the spec's columns (spec section 7).
+

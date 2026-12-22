@@ -21,7 +21,7 @@ from pathlib import Path
 
 import openpyxl
 from openpyxl.chart import BarChart, LineChart, Reference
-from openpyxl.styles import Font
+from openpyxl.styles import Font, PatternFill
 from openpyxl.utils import get_column_letter
 
 from shiftopt.domain import InputData, Schedule, minutes_to_time
@@ -134,6 +134,32 @@ def _coverage_charts(cov) -> None:
         cov.add_chart(bars, f"{CHART_COLUMN}{1 + i * CHART_ROWS}")
 
 
+SHORTAGE_FILL = PatternFill("solid", fgColor="FFC7CE")   # light red: a half-hour with missing employees
+SHORTAGE_FONT = Font(color="9C0006")
+SURPLUS_FILL = PatternFill("solid", fgColor="C6EFCE")    # light green: more employees than required
+
+
+def _highlight_coverage(cov) -> None:
+    """Colour the Coverage rows a manager looks for first (review of 22.12.2026): every half-hour
+    with a shortage in light red, the surplus cell in light green. The fills are written as
+    formatting on the cells, computed here from the values: no conditional-formatting rule and no
+    formula, so the sheet holds values only (spec section 7)."""
+    for row in cov.iter_rows(min_row=2):
+        shortage, surplus = row[5].value or 0, row[6].value or 0
+        if shortage > 0:
+            for c in row:
+                c.fill = SHORTAGE_FILL
+            row[5].font = SHORTAGE_FONT
+        if surplus > 0:
+            row[6].fill = SURPLUS_FILL
+
+
+def _filters(ws) -> None:
+    """A filter button on every column header, to show one employee, one day or only the short
+    half-hours. Formatting only: the data and the column order stay as the spec gives them."""
+    ws.auto_filter.ref = f"A1:{get_column_letter(ws.max_column)}{max(ws.max_row, 1)}"
+
+
 FORMULA_START = ("=", "+", "-", "@", "\t", "\r")
 
 
@@ -205,6 +231,9 @@ def write_workbook(path: str | Path, data: InputData, schedule: Schedule | None,
 
     if schedule is not None:
         _coverage_charts(cov)
+        _highlight_coverage(cov)
+    for w in (sched, cov, emp):
+        _filters(w)
     for w in wb.worksheets:
         _no_formula_text(w)
 
