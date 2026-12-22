@@ -116,10 +116,34 @@ def target_version(store, ref: str | None) -> str:
                          e.candidates) from e
 
 
+def requirement_for(store, info: dict) -> tuple[str, str | None]:
+    """The input version whose requirement a schedule is measured against in an answer, and a note.
+
+    A schedule is measured against the input it was planned on, except when a staffing buffer
+    (service/buffer.py) has since made the active input from it: then the manager's question
+    "where will I be short?" is about the current requirement, so that one is used, and the note
+    says so. The schedule itself is unchanged, and so are its stored run totals and its Excel
+    export, which reflect the requirement it was planned for (spec section 7)."""
+    planned = info["input_version"]
+    current = store.active_input_version()
+    if not current or current == planned:
+        return planned, None
+    lineage = store.input_lineage(current)
+    names = [v["input_version"] for v in lineage]
+    if planned not in names:
+        return planned, None              # a new file, not a buffer on this schedule's input
+    added = [v["note"] for v in reversed(lineage[:names.index(planned)]) if v["note"]]
+    return current, (f"Measured against the current requirement {current} (" + "; ".join(added) + f"). "
+                     f"{info['schedule_version']} was planned for {planned}; its run totals and its Excel export "
+                     "use that requirement.")
+
+
 def get_coverage(store, ref: str | None = None, day_text: str | None = None) -> tuple[dict, CoverageReport]:
     version = target_version(store, ref)
     info = store.schedule_version_info(version)
-    data = store.load_input(info["input_version"])
+    req_version, note = requirement_for(store, info)
+    info = {**info, "requirement_version": req_version, "requirement_note": note}
+    data = store.load_input(req_version)
     day = resolve_date(data, day_text) if day_text else None
     run = store.get_run(info["run_id"])
     return info, coverage_report(data, store.load_schedule(version), group_size=run.group_size, day=day)

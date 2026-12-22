@@ -108,6 +108,8 @@ Rules for the assistant:
   report its groups as they are (who is unavailable, absent, on a break, on another shift, at the weekly limit, or
   still free). Do not add reasons of your own. Half-hours with templates_covering 0 cannot be covered by any shift
   template of the input.
+- After a staffing buffer, get_coverage and explain_shortage measure a schedule against the current (buffered)
+  requirement; when requirement_note is set, tell the manager which requirement the numbers are measured against.
 - Staffing buffer (decision support): when the manager expects a shortage in some hours (an event, a game, a
   campaign) and wants more people planned there, call add_staffing_buffer with the day, the hours and the number
   of extra employees, and the manager's reason. Ask if the hours or the number are not clear. It changes no
@@ -400,7 +402,8 @@ def build_server(store: Store, *, export_dir: str | Path = "exports",
                            required=x.required, assigned=x.assigned, shortage=x.shortage, surplus=x.surplus)
         return CoverageResult(
             schedule_version=info["schedule_version"], approval_status=info["approval_status"],
-            is_active=info["is_active"], total_shortage_slots=r.total_shortage_slots,
+            is_active=info["is_active"], requirement_version=info["requirement_version"],
+            requirement_note=info["requirement_note"], total_shortage_slots=r.total_shortage_slots,
             total_shortage_hours=r.total_shortage_hours, total_surplus_slots=r.total_surplus_slots,
             total_cost=r.total_cost,
             days=[DayOut(date=d.date.isoformat(), weekday=d.weekday, required_slots=d.required_slots,
@@ -611,6 +614,7 @@ def build_server(store: Store, *, export_dir: str | Path = "exports",
             return ShortageExplanationResult.fail(e.code, e.message, candidates=e.candidates)
         return ShortageExplanationResult(
             schedule_version=info["schedule_version"], approval_status=info["approval_status"],
+            requirement_version=info["requirement_version"], requirement_note=info["requirement_note"],
             total_shortage_slots=r.total_shortage_slots, free_employees_total=r.free_employees_total,
             explained=[SlotExplanationOut(date=x.date.isoformat(), weekday=DAY_NAMES.get(day_of_week(x.date)),
                                           slot_start=x.slot_start, slot_end=x.slot_end, required=x.required,
